@@ -64,6 +64,15 @@ Sources: [editor.rs](../src/editor.rs), [main.rs](../src/main.rs), [note_session
 - Selecting an emoji keeps the native chooser available for another selection in title and body editors. GTK still inserts the emoji and updates recents; its selection-triggered close restores the chooser with its search and scroll position. Escape and outside-click dismissal remain native. Insertion continues at the updated caret through the existing editing/history path. Recorded native checks passed repeated title/body insertion, search/scroll retention, skin-tone selection, recents, dismissal, history and persistence. Complete keyboard-only navigation and frame-level flicker remain unverified.
 - Hover labels are concise. Redundant checkbox, date and resize hints are omitted; screen-reader labels remain on icon actions. Compositor shortcut examples live in README, not Settings.
 
+## Presentation controls
+
+Sources: [presentation.rs](../src/presentation.rs), [note_controls.rs](../src/note_controls.rs), [main.rs](../src/main.rs), [edge.rs](../src/edge.rs), [edge_surface.rs](../src/edge_surface.rs), [cli.rs](../src/cli.rs), [tray_windows.rs](../src/tray_windows.rs).
+
+- Popped-out notes include **Exclude from screen capture** in More. A session-only `HashSet<NoteId>` remembers the choice across close/reopen and clears on new-note creation and app restart.
+- On Windows, the note window applies `WDA_EXCLUDEFROMCAPTURE` on realization, toggle and show, and child popovers (`Color`, `Font`, `More`, context menu, emoji chooser) copy their owner's display affinity on map. Failures hide the window and offer Keep hidden (which closes the detached window while preserving the exclusion request for retry) or Show without exclusion.
+- On Linux/Wayland, enabling the toggle sets the detached window title to `Stickies · Note · Private` (otherwise `Stickies · Note`) so a compositor capture rule can target individual private notes.
+- `toggle-visibility` hides or restores the strip, both edge hosts, detached notes, All Notes and existing GTK dialogs while retaining editors and autosave. `transition_edge` still updates logical edge state while suppressing motion, focus and visibility changes. Explicit CLI/tray actions restore visibility before acting; deferred errors appear after restoration. Windows exposes **Hide / Restore All Stickies** in the tray.
+
 ## All Notes
 
 Sources: [manager.rs](../src/manager.rs), [main.rs](../src/main.rs), [storage.rs](../src/storage.rs), [all-notes.css](../assets/all-notes.css).
@@ -157,7 +166,7 @@ Source: [config.rs](../src/config.rs); consumers are the modules above. Path: GL
 
 Sources: [cli.rs](../src/cli.rs), [main.rs](../src/main.rs), [settings.rs](../src/settings.rs).
 
-GApplication ID/session-bus name is `dev.stickies.Stickies`. Four parameterless `gio::SimpleAction`s are exported through `org.gtk.Actions` at `/dev/stickies/Stickies`.
+GApplication ID/session-bus name is `dev.stickies.Stickies`. Five parameterless `gio::SimpleAction`s are exported through `org.gtk.Actions` at `/dev/stickies/Stickies`.
 
 | Action / CLI flag | Behavior | Settings example |
 |---|---|---|
@@ -165,6 +174,7 @@ GApplication ID/session-bus name is `dev.stickies.Stickies`. Four parameterless 
 | `search` / `--search` | Open/focus edge Search. If already open, keep its query. | `bind = SUPER, slash, exec, stickies --search` |
 | `toggle-strip` / `--toggle-strip` | Reveal/focus a dormant strip; otherwise cancel Reposition, save/close docked content, close Search and collapse. | `bind = SUPER, T, exec, stickies --toggle-strip` |
 | `show-all-notes` / `--show-all-notes` | Open or present the single All Notes window. | `bind = SUPER, A, exec, stickies --show-all-notes` |
+| `toggle-visibility` / `--toggle-visibility` | Hide or restore all open Stickies windows. | Assign a desktop shortcut to `stickies --toggle-visibility`. |
 
 - With a primary instance running, GApplication forwards the invocation over D-Bus and the secondary exits. Without one, it initializes the UI and then performs the requested action. Plain launch initializes a dormant strip; plain repeated launch does nothing when application windows already exist.
 - At most one distinct action flag is accepted per invocation; repeating the same flag is accepted. Unknown flags and combined distinct actions fail. Actions that would replace a docked editor retain it on a failed text/color save.

@@ -106,12 +106,13 @@ mod imp_windows {
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 ASFW_ANY, AllowSetForegroundWindow, GWL_EXSTYLE, GetCursorPos, GetSystemMetrics,
-                GetWindowLongPtrW, GetWindowRect, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
-                MINMAXINFO, SM_SWAPBUTTON, STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE,
-                SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-                SetWindowLongPtrW, SetWindowPos, WINDOWPOS, WM_GETMINMAXINFO, WM_NCDESTROY,
-                WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_LAYERED,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+                GetWindowDisplayAffinity, GetWindowLongPtrW, GetWindowRect, HWND_NOTOPMOST,
+                HWND_TOP, HWND_TOPMOST, MINMAXINFO, SM_SWAPBUTTON, STYLESTRUCT, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+                SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, WINDOWPOS,
+                WM_GETMINMAXINFO, WM_NCDESTROY, WM_STYLECHANGING, WM_WINDOWPOSCHANGING,
+                WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_EX_TRANSPARENT,
             },
         },
     };
@@ -329,44 +330,52 @@ mod imp_windows {
         }
     }
 
+    fn sync_popover_native(popover: &gtk::Popover) {
+        let Some(surface) = popover.surface() else {
+            return;
+        };
+        let Some(parent) = popover.root().and_downcast::<gtk::Window>() else {
+            return;
+        };
+        let Some(parent_surface) = parent.surface() else {
+            return;
+        };
+        unsafe {
+            let popup = gdk_win32_surface_get_handle(surface.as_ptr() as *mut c_void);
+            let owner = gdk_win32_surface_get_handle(parent_surface.as_ptr() as *mut c_void);
+            if popup.is_null() || owner.is_null() {
+                return;
+            }
+            let mut affinity = 0u32;
+            if GetWindowDisplayAffinity(owner, &mut affinity) != 0 {
+                let _ = SetWindowDisplayAffinity(popup, affinity);
+            }
+            let z = if GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0 {
+                HWND_TOPMOST
+            } else {
+                HWND_TOP
+            };
+            SetWindowPos(
+                popup,
+                z,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+
     pub fn bind_note_popover(popover: &gtk::Popover) {
         popover.connect_map(|popover| {
+            // Apply display affinity immediately on map to avoid a one-frame leak.
+            sync_popover_native(popover);
             let weak = popover.downgrade();
-            // Run after GTK finishes showing and placing the native popup.
+            // Re-apply z-order and affinity after GTK finishes placing the native popup.
             glib::idle_add_local_once(move || {
-                let Some(popover) = weak.upgrade().filter(|popover| popover.is_mapped()) else {
-                    return;
-                };
-                let Some(surface) = popover.surface() else {
-                    return;
-                };
-                let Some(parent) = popover.root().and_downcast::<gtk::Window>() else {
-                    return;
-                };
-                let Some(parent_surface) = parent.surface() else {
-                    return;
-                };
-                unsafe {
-                    let popup = gdk_win32_surface_get_handle(surface.as_ptr() as *mut c_void);
-                    let owner =
-                        gdk_win32_surface_get_handle(parent_surface.as_ptr() as *mut c_void);
-                    if popup.is_null() || owner.is_null() {
-                        return;
-                    }
-                    let z = if GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0 {
-                        HWND_TOPMOST
-                    } else {
-                        HWND_TOP
-                    };
-                    SetWindowPos(
-                        popup,
-                        z,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-                    );
+                if let Some(popover) = weak.upgrade().filter(|popover| popover.is_mapped()) {
+                    sync_popover_native(&popover);
                 }
             });
         });
@@ -959,5 +968,5 @@ pub use imp_windows::{
     Edge, KeyboardMode, Layer, LayerShell, apply_input_region, bind_detached_resize,
     bind_note_popover, check_display_support, configure_display_dpi, connect_hover_fallback,
     connect_resize_drag, init_dpi_awareness, is_pointer_in_window, resize_window, scale_css,
-    scale_px, set_fullscreen_busy, sync_resize_grip, sync_surface_geometry, ui_scale,
+    scale_px, set_fullscreen_busy, sync_resize_grip, sync_surface_geometry, ui_scale, window_hwnd,
 };

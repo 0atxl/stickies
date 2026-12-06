@@ -1,10 +1,11 @@
 use gtk::{gio, glib, prelude::*};
 
-pub const ACTIONS: [(&str, &str); 4] = [
+pub const ACTIONS: [(&str, &str); 5] = [
     ("new-note", "New note"),
     ("search", "Search notes"),
     ("toggle-strip", "Toggle edge strip"),
     ("show-all-notes", "All Notes"),
+    ("toggle-visibility", "Hide or restore all Stickies"),
 ];
 
 pub fn add_options(application: &gio::Application) {

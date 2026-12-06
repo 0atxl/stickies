@@ -291,6 +291,8 @@ fn bind_context_history(widget: &gtk::Widget, session: SessionGetter) {
         let Some(menu) = child.downcast_ref::<gtk::PopoverMenu>() else {
             return;
         };
+        #[cfg(target_os = "windows")]
+        crate::edge_surface::bind_note_popover(menu.upcast_ref());
         let actions = gtk::gio::SimpleActionGroup::new();
         let undo = gtk::gio::SimpleAction::new("undo", None);
         let redo = gtk::gio::SimpleAction::new("redo", None);
@@ -364,6 +366,8 @@ pub fn bind_emoji_placement(
             let Some(chooser) = child.downcast_ref::<gtk::EmojiChooser>() else {
                 return;
             };
+            #[cfg(target_os = "windows")]
+            crate::edge_surface::bind_note_popover(chooser.upcast_ref());
             chooser.add_css_class("note-popover");
             chooser.add_css_class("note-emoji");
             compact_emoji_contents(chooser.upcast_ref());

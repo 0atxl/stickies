@@ -19,6 +19,7 @@ mod note_controls;
 mod note_session;
 mod note_text;
 mod platform;
+mod presentation;
 mod settings;
 mod storage;
 mod text_editing;
@@ -52,6 +53,7 @@ const APPLICATION_ID: &str = "dev.stickies.Stickies";
 struct SeparateNote {
     window: gtk::ApplicationWindow,
     editor: Rc<editor::Editor>,
+    presentation: Rc<presentation::NotePresentation>,
 }
 
 struct Ui {
@@ -70,6 +72,7 @@ struct Ui {
     deck: RefCell<AppState>,
     separate: RefCell<HashMap<NoteId, SeparateNote>>,
     manager: RefCell<Option<manager::ManagerWindow>>,
+    presentation: presentation::Presentation,
 }
 
 impl Ui {
@@ -154,6 +157,9 @@ impl Ui {
             let weak = Rc::downgrade(self);
             action.connect_activate(move |_, _| {
                 if let Some(ui) = weak.upgrade() {
+                    if name != "toggle-visibility" {
+                        ui.restore_visibility();
+                    }
                     match name {
                         "new-note" => ui.create_note(),
                         "search" => {
@@ -167,6 +173,7 @@ impl Ui {
                         }
                         "toggle-strip" => ui.toggle_strip(),
                         "show-all-notes" => ui.show_manager(),
+                        "toggle-visibility" => ui.toggle_visibility(),
                         _ => unreachable!(),
                     }
                 }
@@ -178,6 +185,7 @@ impl Ui {
             let weak = Rc::downgrade(self);
             action.connect_activate(move |_, _| {
                 if let Some(ui) = weak.upgrade() {
+                    ui.restore_visibility();
                     ui.request_quit();
                 }
             });
@@ -218,6 +226,7 @@ impl Ui {
         let created = self.storage.create_new_note(title);
         match created {
             Ok(note) => {
+                self.presentation.forget_note(note.id);
                 if !draft {
                     self.refresh();
                 }
@@ -262,6 +271,7 @@ impl Ui {
         let timeout = Rc::downgrade(self);
         let editor = editor::Editor::new(session, self.config.clone(), !detached, move || {
             if let Some(ui) = timeout.upgrade()
+                && !ui.presentation.hidden.get()
                 && !ui.edge.output_suspended()
                 && ui.close_docked()
             {
@@ -343,9 +353,9 @@ impl Ui {
             None
         };
         self.edge.pointer_origin.set(origin);
-        if let Some(note) = self.separate.borrow().get(&id) {
+        if self.separate.borrow().contains_key(&id) {
             self.close_edge_search();
-            note.window.present();
+            self.show_separate(id, true);
             return;
         }
         self.reveal();
@@ -403,8 +413,8 @@ impl Ui {
         true
     }
     fn open_separate(self: &Rc<Self>, id: NoteId) {
-        if let Some(note) = self.separate.borrow().get(&id) {
-            note.window.present();
+        if self.separate.borrow().contains_key(&id) {
+            self.show_separate(id, true);
             return;
         }
         let is_docked = self.edge.state() == EdgeState::Docked(id);
@@ -426,6 +436,7 @@ impl Ui {
             .build();
         window.add_css_class("note-window");
         window.set_child(Some(&editor.root));
+        let presentation = self.bind_presentation(id, &window, &editor);
         #[cfg(target_os = "linux")]
         {
             // GTK4 exposes no maximum window size. Keep compositor resizing
@@ -537,6 +548,7 @@ impl Ui {
             SeparateNote {
                 window: window.clone(),
                 editor: editor.clone(),
+                presentation,
             },
         );
         if is_docked {
@@ -545,8 +557,10 @@ impl Ui {
             self.edge.cancel_timers();
             self.dormant();
         }
-        window.present();
-        editor.body.grab_focus();
+        self.show_separate(id, true);
+        if window.is_visible() {
+            editor.body.grab_focus();
+        }
     }
     fn close_separate(&self, id: NoteId) {
         let window = self
@@ -710,6 +724,13 @@ impl Ui {
     }
 
     fn error(&self, message: &str) {
+        if self.presentation.hidden.get() {
+            self.presentation
+                .errors
+                .borrow_mut()
+                .push(message.to_owned());
+            return;
+        }
         let dialog = gtk::AlertDialog::builder()
             .modal(false)
             .message(message)
@@ -902,6 +923,7 @@ fn build(application: &gtk::Application, startup_error_pending: &Rc<Cell<bool>>)
         deck: RefCell::new(AppState::new(Vec::new())),
         separate: RefCell::new(HashMap::new()),
         manager: RefCell::new(None),
+        presentation: presentation::Presentation::default(),
     });
     apply_motion_preference(ui.config.borrow().reduced_motion);
     ui.connect_edge();

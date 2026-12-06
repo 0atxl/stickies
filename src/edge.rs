@@ -645,6 +645,10 @@ impl Strip {
             outgoing_session: RefCell::new(None),
         }
     }
+    pub(super) fn suspend_search_popup(&self) {
+        self.cancel_search_popup();
+        self.search_popover.popdown();
+    }
     pub(super) fn state(&self) -> EdgeState {
         self.state.get()
     }
@@ -1379,6 +1383,7 @@ impl Ui {
                 }
                 if ui.edge.state().is_searching()
                     && !ui.edge.output_suspended()
+                    && !ui.presentation.hidden.get()
                     && let Some(request_focus) = ui.edge.search_popup_request.get()
                     && ui.popup_edge_search(request_focus)
                 {
@@ -1516,6 +1521,7 @@ impl Ui {
             if let Some(ui) = weak.upgrade()
                 && ui.edge.state().is_searching()
                 && !ui.edge.output_suspended()
+                && !ui.presentation.hidden.get()
             {
                 ui.close_edge_search();
                 ui.schedule_hide();
@@ -1821,6 +1827,7 @@ impl Ui {
                             if index == 0
                                 && ui.edge.search_selection_pending.get()
                                 && !ui.edge.output_suspended()
+                                && !ui.presentation.hidden.get()
                                 && ui.keep_search_selection_visible()
                             {
                                 ui.edge.search_selection_pending.set(false);
@@ -1847,13 +1854,16 @@ impl Ui {
             self.edge.policy(&self.config.borrow(), self.dnd.get()),
         );
         self.edge.state.set(state);
-        if state != previous {
-            self.prepare_motion(previous, state);
-            self.edge.pending_motion.set(Some(state));
-        }
         if previous.is_searching() && !state.is_searching() {
             self.edge.cancel_search_popup();
             self.edge.search_selection_pending.set(false);
+        }
+        if self.presentation.hidden.get() {
+            return;
+        }
+        if state != previous {
+            self.prepare_motion(previous, state);
+            self.edge.pending_motion.set(Some(state));
         }
         if self.edge.output_suspended()
             && matches!(event, EdgeEvent::FocusWindow | EdgeEvent::FocusStrip)
@@ -2352,9 +2362,9 @@ impl Ui {
         self.queue_search_popup(true);
     }
 
-    fn queue_search_popup(self: &Rc<Self>, request_focus: bool) {
+    pub(super) fn queue_search_popup(self: &Rc<Self>, request_focus: bool) {
         self.edge.cancel_search_popup();
-        if self.edge.output_suspended() {
+        if self.edge.output_suspended() || self.presentation.hidden.get() {
             return;
         }
         self.edge.search_popup_request.set(Some(request_focus));
@@ -2509,6 +2519,9 @@ impl Ui {
         }
     }
     pub(super) fn schedule_reveal(self: &Rc<Self>) {
+        if self.presentation.hidden.get() {
+            return;
+        }
         let generation = self.edge.cancel_timers();
         self.edge.deferred_hide.set(None);
         if self.edge.strip_phase.get() == StripPhase::Collapsing {
@@ -2530,6 +2543,9 @@ impl Ui {
     }
 
     pub(super) fn reveal(self: &Rc<Self>) {
+        if self.presentation.hidden.get() {
+            return;
+        }
         if self.edge.state().docked_id().is_some() {
             return;
         }
@@ -2559,6 +2575,9 @@ impl Ui {
     }
 
     pub(super) fn schedule_hide(self: &Rc<Self>) {
+        if self.presentation.hidden.get() {
+            return;
+        }
         let generation = self.edge.cancel_timers();
         if self.edge.strip_phase.get() == StripPhase::Revealing {
             self.edge.deferred_hide.set(Some(generation));
@@ -2669,6 +2688,9 @@ impl Ui {
         }
     }
     pub(super) fn update_visibility(self: &Rc<Self>) {
+        if self.presentation.hidden.get() {
+            return;
+        }
         if self.config.borrow().hide_in_dnd && self.dnd.get() {
             self.finish_reposition(false).ok();
         }

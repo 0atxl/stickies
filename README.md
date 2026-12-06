@@ -130,6 +130,7 @@ Stickies accepts one action flag per invocation:
 | `--search` / `search` | Open edge Search and focus it. If Search is already open, keep the current query. |
 | `--toggle-strip` / `toggle-strip` | Reveal dormant tabs, or close edge content and collapse to the marker. Closing still requires a successful save. Reposition is cancelled when collapsing. |
 | `--show-all-notes` / `show-all-notes` | Open All Notes or focus its existing window. |
+| `--toggle-visibility` / `toggle-visibility` | Hide or restore all Stickies windows while retaining open editors. |
 
 When Stickies is running, these flags use [GApplication's command-line forwarding](https://docs.gtk.org/gio/method.Application.add_main_option.html) over the session D-Bus. The second process sends the request to the primary instance and exits. With no running instance, Stickies starts and performs the requested action. Running without a flag retains the normal startup behavior. `stickies --help` lists the flags; unknown flags or multiple different action flags return an error.
 
@@ -154,6 +155,15 @@ Add that rule to your user Hyprland Lua config, then run `hyprctl reload` and `h
 
 The `stickies` executable must be on Hyprland's PATH. For a workspace build, substitute the absolute path to `target/debug/stickies` or `target/release/stickies`. Hyprland owns the global keybindings; Stickies does not capture global keys or edit compositor configuration.
 
+## Screen-share invisibility and hide-all
+
+Popped-out notes offer **Exclude from screen capture** in their More menu. The choice lasts for the running app session, surviving closing and reopening the note, and clears when Stickies exits.
+
+- **Windows:** Applies `WDA_EXCLUDEFROMCAPTURE` to the popped-out note window and its popovers (Color, Font, More, context menu, and emoji chooser). If Windows rejects capture exclusion, the note hides immediately and offers Keep hidden (closing the detached window while keeping the exclusion request for retry) or Show without exclusion. Capture exclusion applies to the selected popped-out window; docked notes, All Notes, and Quick Search remain visible unless hidden. [Windows API documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity)
+- **Linux / Wayland:** Wayland compositors control capture redaction. Enabling the toggle sets the detached note's window title to `Stickies · Note · Private` (instead of `Stickies · Note`) so a single compositor rule can redact individual private notes without hiding every detached note. For Hyprland (`no_screen_share`), match app ID `dev.stickies.Stickies` and title `^Stickies · Note · Private$`. [Hyprland window rules](https://wiki.hypr.land/configuring/core/rules/window-rules/)
+
+Run `stickies --toggle-visibility` (or use **Hide / Restore All Stickies** in the Windows tray) to hide or restore the edge marker, Quick Search, docked and detached notes, All Notes, and dialogs in one step while keeping open editors and autosave active. Explicit actions such as `--new-note` or `--show-all-notes` restore visibility before acting.
+
 ## Verify the exported D-Bus actions
 
 Start the current Stickies build, then use another terminal on the same session bus. List its actions:
@@ -165,7 +175,7 @@ gdbus call --session \
   --method org.gtk.Actions.List
 ```
 
-The result must contain `new-note`, `search`, `toggle-strip` and `show-all-notes`; their order may vary. Call the actions through GIO's [exported action interface](https://github.com/GNOME/glib/blob/main/gio/gactiongroupexporter.c):
+The result must contain `new-note`, `search`, `toggle-strip`, `show-all-notes` and `toggle-visibility`; their order may vary. Call the actions through GIO's [exported action interface](https://github.com/GNOME/glib/blob/main/gio/gactiongroupexporter.c):
 
 ```bash
 gdbus call --session \

@@ -37,6 +37,7 @@ pub struct NoteControls {
     pub archive: Option<gtk::Button>,
     pub restore: Option<gtk::Button>,
     pub delete: gtk::Button,
+    pub capture_exclusion: Option<gtk::CheckButton>,
     color_dot: gtk::Box,
     surface: Surface,
     pub fonts: Vec<(gtk::ToggleButton, Font)>,
@@ -269,6 +270,16 @@ impl NoteControls {
             commands.append(&button);
             separate = Some(button);
         }
+        let capture_exclusion = (surface == Surface::Detached).then(|| {
+            let button = gtk::CheckButton::with_label("Exclude from screen capture");
+            button.set_tooltip_text(Some(if cfg!(target_os = "windows") {
+                "Applies to this window and its menus for this app session"
+            } else {
+                "Sets window title to Stickies · Note · Private for compositor rules"
+            }));
+            commands.append(&button);
+            button
+        });
         if surface != Surface::Preview {
             commands.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
@@ -331,6 +342,7 @@ impl NoteControls {
             archive,
             restore,
             delete,
+            capture_exclusion,
             color_dot,
             surface,
             fonts,
