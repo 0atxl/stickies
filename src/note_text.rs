@@ -78,8 +78,11 @@ mod imp {
         }
         fn snapshot_layer(&self, layer: gtk::TextViewLayer, snapshot: gtk::Snapshot) {
             self.parent_snapshot_layer(layer, snapshot.clone());
-            if layer == gtk::TextViewLayer::AboveText {
+            if layer == gtk::TextViewLayer::BelowText {
+                super::annotations(self.obj().upcast_ref(), &snapshot, true);
+            } else if layer == gtk::TextViewLayer::AboveText {
                 super::decorate(self.obj().upcast_ref(), &snapshot);
+                super::annotations(self.obj().upcast_ref(), &snapshot, false);
             }
         }
     }
@@ -222,5 +225,125 @@ fn decorate(view: &gtk::TextView, snapshot: &gtk::Snapshot) {
             }
         }
         at.forward_cursor_position();
+    }
+}
+
+/// Group visible graphemes into visual runs using GTK's layout, normalizing RTL glyph widths.
+fn mark_runs(view: &gtk::TextView, name: &str) -> Vec<gtk::gdk::Rectangle> {
+    let buffer = view.buffer();
+    let Some(tag) = buffer.tag_table().lookup(name) else {
+        return Vec::new();
+    };
+    let visible = view.visible_rect();
+    let (mut at, _) = view.line_at_y(visible.y());
+    let mut boxes = Vec::new();
+    while !at.is_end() {
+        if at.starts_line() && view.line_yrange(&at).0 > visible.y() + visible.height() {
+            break;
+        }
+        if at.has_tag(&tag)
+            && at.char() != '\n'
+            && at.child_anchor().is_none()
+            && !at.tags().iter().any(|tag| tag.is_invisible())
+        {
+            let rect = decoration_bounds(view, &at);
+            if rect.y() > visible.y() + visible.height() {
+                break;
+            }
+            let width = rect.width().unsigned_abs() as i32;
+            if width > 0 {
+                let x = rect.x().min(rect.x() + rect.width());
+                boxes.push(gtk::gdk::Rectangle::new(x, rect.y(), width, rect.height()));
+            }
+        }
+        if !at.forward_cursor_position() {
+            break;
+        }
+    }
+    boxes.sort_unstable_by_key(|rect| (rect.y(), rect.x()));
+    let mut runs: Vec<gtk::gdk::Rectangle> = Vec::new();
+    for rect in boxes {
+        if let Some(previous) = runs.last_mut()
+            && previous.y() == rect.y()
+            && rect.x() <= previous.x() + previous.width() + 1
+        {
+            *previous = previous.union(&rect);
+        } else {
+            runs.push(rect);
+        }
+    }
+    runs
+}
+
+fn annotations(view: &gtk::TextView, snapshot: &gtk::Snapshot, below: bool) {
+    let name = if below {
+        "inline-highlight"
+    } else {
+        "inline-circle"
+    };
+    let runs = mark_runs(view, name);
+    if runs.is_empty() {
+        return;
+    }
+    let ink = view.color();
+    let light_text = ink.red() + ink.green() + ink.blue() > 2.;
+    let mut playful = false;
+    let mut notebook = false;
+    let mut minimal = false;
+    for ancestor in std::iter::successors(view.parent(), |widget| widget.parent()) {
+        if ancestor.has_css_class("playful") {
+            playful = true;
+        }
+        if ancestor.has_css_class("notebook") {
+            notebook = true;
+        }
+        if ancestor.has_css_class("minimal") {
+            minimal = true;
+        }
+    }
+    for rect in runs {
+        let x = f64::from(rect.x());
+        let y = f64::from(rect.y());
+        let w = f64::from(rect.width());
+        let h = f64::from(rect.height());
+        // Pad wide enough to hold the hand-drawn oval's outer Bezier arcs without clipping.
+        let bounds = gtk::graphene::Rect::new(
+            x as f32 - 10.,
+            y as f32 - 5.,
+            w as f32 + 20.,
+            h as f32 + 10.,
+        );
+        let cr = snapshot.append_cairo(&bounds);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        if below {
+            if light_text {
+                cr.set_source_rgba(248. / 255., 212. / 255., 76. / 255., 0.28);
+            } else if notebook || minimal {
+                cr.set_source_rgba(248. / 255., 220. / 255., 76. / 255., 0.50);
+            } else {
+                // Slightly warmer amber reads clearly against Paper cream and Playful Yellow.
+                cr.set_source_rgba(245. / 255., 188. / 255., 42. / 255., 0.46);
+            }
+            cr.move_to(x - 1.5, y + h * 0.22);
+            cr.line_to(x + w + 1.5, y + h * 0.18);
+            cr.line_to(x + w + 0.5, y + h * 0.90);
+            cr.line_to(x - 1., y + h * 0.88);
+            cr.close_path();
+            let _ = cr.fill();
+        } else {
+            if light_text {
+                cr.set_source_rgba(242. / 255., 114. / 255., 96. / 255., 0.90);
+            } else if playful {
+                // Dark ink stays legible across all 16 Playful fill colors including red and pink.
+                cr.set_source_rgba(32. / 255., 41. / 255., 35. / 255., 0.72);
+            } else {
+                cr.set_source_rgba(194. / 255., 65. / 255., 45. / 255., 0.88);
+            }
+            cr.set_line_width(1.6);
+            cr.move_to(x + w * 0.45, y + 1.);
+            cr.curve_to(x - 7., y - 1., x - 5., y + h, x + w * 0.48, y + h - 1.);
+            cr.curve_to(x + w + 6., y + h + 1., x + w + 5., y, x + w * 0.43, y + 1.);
+            let _ = cr.stroke();
+        }
     }
 }

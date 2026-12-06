@@ -2317,6 +2317,7 @@ impl Ui {
                 group = container.next_sibling();
             }
         }
+        self.apply_edge_classes(&config);
         ui_assets::refresh_icons(
             self.edge.tabs.upcast_ref(),
             config.theme == config::Theme::Playful,
@@ -2709,6 +2710,7 @@ impl Ui {
             config::Theme::Playful => "edge-playful",
             config::Theme::Minimal if appearance::dark(config) => "edge-minimal-dark",
             config::Theme::Minimal => "edge-minimal",
+            config::Theme::Notebook => "edge-notebook",
         };
         for window in [&self.edge.window, &self.edge.strip_window] {
             for class in [
@@ -2720,6 +2722,7 @@ impl Ui {
                 "edge-playful",
                 "edge-minimal",
                 "edge-minimal-dark",
+                "edge-notebook",
             ] {
                 if class != edge && class != theme {
                     window.remove_css_class(class);
@@ -2926,7 +2929,8 @@ impl Ui {
             // Keep an in-place switch when the arrow can reach its tab. Otherwise
             // move the sheet just enough to avoid pointing at a different note.
             let panel_length = if horizontal { width } else { height };
-            let along = along.clamp(origin - panel_length + 30, origin - 30);
+            let margin = 30.min(panel_length / 2);
+            let along = along.clamp(origin - panel_length + margin, origin - margin);
             let along = along.clamp(
                 0,
                 if horizontal {
@@ -3125,6 +3129,9 @@ impl Ui {
 
     pub(super) fn draw_pointer(&self, cr: &gtk::cairo::Context) {
         let (x, y, w, h) = self.edge.panel_bounds.get();
+        if w <= 0 || h <= 0 {
+            return;
+        }
         let bounds = gtk::graphene::Rect::new(x as f32, y as f32, w as f32, h as f32);
         let session = self
             .edge
@@ -3222,9 +3229,12 @@ impl Ui {
                 }
                 config::Theme::Minimal => (1., 1., 1.),
                 config::Theme::Paper => (1., 0.966, 0.864),
+                config::Theme::Notebook => crate::notebook::PAPER,
             }
         } else if config.theme == config::Theme::Minimal && appearance::dark(&config) {
             (34. / 255., 37. / 255., 44. / 255.)
+        } else if config.theme == config::Theme::Notebook {
+            crate::notebook::PAPER
         } else {
             (248. / 255., 247. / 255., 243. / 255.)
         };
@@ -3405,6 +3415,9 @@ impl Ui {
             cr.set_line_width(3.2);
         } else if config.theme == config::Theme::Minimal && appearance::dark(&config) {
             cr.set_source_rgba(0.75, 0.80, 0.86, 0.12);
+            cr.set_line_width(0.7);
+        } else if config.theme == config::Theme::Notebook {
+            cr.set_source_rgba(42. / 255., 36. / 255., 32. / 255., 0.16);
             cr.set_line_width(0.7);
         } else {
             cr.set_source_rgba(

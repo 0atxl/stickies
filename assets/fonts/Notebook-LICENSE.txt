@@ -1,0 +1,43 @@
+Notebook theme assets and design adaptations for Stickies
+Source: https://github.com/kevintngo/looseleaf
+Revision: 4bdb647940e2fefb3cebb394f3bad25c766a27d2
+Copyright holder notice follows unchanged.
+
+KevinSans-Regular.ttf and KevinSans-Bold.ttf are losslessly decompressed
+from public/fonts/KevinSans-*.woff2 with woff2_decompress.
+assets/notebook/{fibre,relief,cloud}.png are the unmodified PNG tiles in
+src/lib/ink/textures-paper.generated.ts. The native palette, paper,
+binding and highlighter treatments adapt the same project.
+
+MIT License
+
+Copyright (c) 2026 Looseleaf contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Additional native adaptations in this polish pass:
+- notebook/icon-*.svg: compact paths from src/lib/ink/art/icons (monochrome).
+- notebook/sticker-*.svg: sun, flower, leaf and heart from src/lib/ink/art/doodles.
+  The source's circle DSL is converted to SVG circles, with fixed native strokes.
+- src/notebook.rs: dot rhythm from paper/stocks.ts, crimp outline adapted
+  from paper/edges.ts and noise.ts, compact masking/washi tape, steel clip
+  and staple profiles from paper/props.ts, and the sticky/pen palette from
+  styles/looseleaf.css. No runtime web code or network is required.
+Source revision: 4bdb647940e2fefb3cebb394f3bad25c766a27d2.
+The MIT notice above also covers these adaptations.

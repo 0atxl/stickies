@@ -145,7 +145,7 @@ try {
         "Target: $Target", "Repository: https://github.com/0atxl/stickies",
         "Matching application source: stickies-windows-x86_64-source.zip, supplied alongside the binary ZIP.",
         "SOURCE-MANIFEST.sha256 identifies the exact application inputs compiled from this snapshot.",
-        "Application: MPL-2.0. Fonts and dependencies retain their original notices under licenses/.",
+        "Application: MPL-2.0. Embedded fonts, Notebook theme assets and dependencies retain their original notices under licenses/.",
         "Rust sources are identified by Cargo.lock registry versions/checksums; obtain those versions from crates.io.",
         "Native package versions and upstream URLs are recorded in BUILD-INFO.txt and licenses/THIRD-PARTY-NOTICES.txt.",
         "Obtain matching native source packages from https://packages.msys2.org and https://repo.msys2.org/mingw/sources/.",

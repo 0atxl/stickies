@@ -18,6 +18,7 @@ mod motion;
 mod note_controls;
 mod note_session;
 mod note_text;
+mod notebook;
 mod platform;
 mod presentation;
 mod settings;
@@ -894,6 +895,15 @@ fn build(application: &gtk::Application, startup_error_pending: &Rc<Cell<bool>>)
         &edge_provider,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
     );
+    let notebook_provider = gtk::CssProvider::new();
+    notebook_provider.load_from_data(&edge_surface::scale_css(include_str!(
+        "../assets/notebook.css"
+    )));
+    gtk::style_context_add_provider_for_display(
+        &gtk::gdk::Display::default().expect("GTK display"),
+        &notebook_provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+    );
     #[cfg(target_os = "linux")]
     if gtk::check_version(4, 22, 0).is_none() {
         // These transparent windows span the output. A theme's window blur
@@ -1626,6 +1636,7 @@ mod edge_tests {
                 config::Theme::Paper => "Paper",
                 config::Theme::Playful => "Playful",
                 config::Theme::Minimal => "Minimal",
+                config::Theme::Notebook => "Notebook",
             };
             let mut choice = find_widget(root, &|widget| {
                 widget

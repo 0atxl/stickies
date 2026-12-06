@@ -12,15 +12,26 @@ pub enum Mark {
     Italic,
     Underline,
     Strike,
+    Highlight,
+    Circle,
 }
 impl Mark {
-    pub const ALL: [Self; 4] = [Self::Bold, Self::Italic, Self::Underline, Self::Strike];
+    pub const ALL: [Self; 6] = [
+        Self::Bold,
+        Self::Italic,
+        Self::Underline,
+        Self::Strike,
+        Self::Highlight,
+        Self::Circle,
+    ];
     fn name(self) -> &'static str {
         match self {
             Self::Bold => "inline-bold",
             Self::Italic => "inline-italic",
             Self::Underline => "inline-underline",
             Self::Strike => "inline-strike",
+            Self::Highlight => "inline-highlight",
+            Self::Circle => "inline-circle",
         }
     }
     pub fn tag(self, buffer: &gtk::TextBuffer) -> gtk::TextTag {
@@ -29,8 +40,7 @@ impl Mark {
             let tag = match self {
                 Self::Bold => builder.weight(700).build(),
                 Self::Italic => builder.style(gtk::pango::Style::Italic).build(),
-                Self::Underline => builder.build(),
-                Self::Strike => builder.build(),
+                Self::Underline | Self::Strike | Self::Highlight | Self::Circle => builder.build(),
             };
             buffer.tag_table().add(&tag);
             tag
@@ -689,6 +699,30 @@ impl SelectionTools {
             row.append(&button);
             buttons.push((mark, button.downgrade()));
         }
+        let divider = gtk::Separator::new(gtk::Orientation::Vertical);
+        divider.add_css_class("selection-divider");
+        row.append(&divider);
+        for (mark, icon, tooltip) in [
+            (Mark::Highlight, "highlight", "Highlight"),
+            (Mark::Circle, "circle", "Circle"),
+        ] {
+            let button = gtk::ToggleButton::new();
+            button.set_child(Some(&crate::ui_assets::image(icon)));
+            button.set_tooltip_text(Some(tooltip));
+            button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+            button.set_focus_on_click(false);
+            let getter = session.clone();
+            let weak = view.downgrade();
+            button.connect_clicked(move |_| {
+                if weak.upgrade().is_some_and(|view| view.is_editable())
+                    && let Some(session) = getter()
+                {
+                    session.toggle_mark(mark);
+                }
+            });
+            row.append(&button);
+            buttons.push((mark, button.downgrade()));
+        }
         pages.add_named(&row, Some("selection"));
         let weak_view = view.downgrade();
         let weak_pages = pages.downgrade();
@@ -914,5 +948,26 @@ mod tests {
             ModifierType::CONTROL_MASK | ModifierType::META_MASK,
             false
         ));
+    }
+
+    #[test]
+    fn highlight_and_circle_spans_round_trip_through_json() {
+        let spans = vec![
+            Span {
+                start: 0,
+                end: 5,
+                mark: Mark::Highlight,
+            },
+            Span {
+                start: 6,
+                end: 12,
+                mark: Mark::Circle,
+            },
+        ];
+        let json = serde_json::to_string(&spans).unwrap();
+        assert!(json.contains("\"highlight\""));
+        assert!(json.contains("\"circle\""));
+        let parsed: Vec<Span> = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, spans);
     }
 }

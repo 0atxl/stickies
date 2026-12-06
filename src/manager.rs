@@ -385,6 +385,11 @@ impl ManagerUi {
         } else {
             self.window.remove_css_class("clean-note");
         }
+        if defaults.theme == Theme::Notebook {
+            self.window.add_css_class("notebook");
+        } else {
+            self.window.remove_css_class("notebook");
+        }
         let session = self.session.borrow().clone();
         let style = session.as_ref().map(|s| s.style()).unwrap_or_else(|| {
             self.selected
@@ -520,7 +525,7 @@ impl ManagerUi {
         ui_assets::refresh_icons(
             self.window.upcast_ref(),
             defaults.theme == Theme::Playful,
-            defaults.theme != Theme::Paper,
+            true,
         );
         if let Some(id) = self.selected.get()
             && let Ok((created, updated)) = self.storage.note_dates(id)
@@ -748,6 +753,7 @@ pub fn build_window(
     for (button, _) in &filters {
         filter_row.append(button);
     }
+    list_column.append(&filter_row);
     list_column.append(&scroll);
     content.append(&list_column);
     let pages = gtk::Stack::new();
@@ -871,7 +877,6 @@ pub fn build_window(
     drawer.set_sidebar_width_unit(adw::LengthUnit::Px);
     drawer.set_pin_sidebar(true);
     let workspace = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    workspace.append(&filter_row);
     workspace.append(&content);
     drawer.set_content(Some(&workspace));
     drawer.set_show_sidebar(false);
@@ -926,7 +931,7 @@ pub fn build_window(
         &window,
         &title,
         &body,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
     );
     let sort = callbacks.sort;
     // The getter follows whichever note the preview currently displays.
@@ -1135,7 +1140,7 @@ pub fn build_window(
                 let session = ui.session.borrow().clone();
                 if let Some(session) = session {
                     let mut style = session.style();
-                    style.font = Some(font);
+                    style.font = (font != crate::config::Font::Theme).then_some(font);
                     session.set_style(style);
                 }
             }
@@ -1524,6 +1529,7 @@ mod feedback_tests {
                     let name = match theme {
                         Theme::Paper => "paper",
                         Theme::Playful => "playful",
+                        Theme::Notebook => "notebook",
                         Theme::Minimal if dark => "minimal-dark",
                         Theme::Minimal => "minimal-light",
                     };

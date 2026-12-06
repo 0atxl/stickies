@@ -286,6 +286,7 @@ pub fn build(
         (Theme::Minimal, "Minimal"),
         (Theme::Paper, "Paper"),
         (Theme::Playful, "Playful"),
+        (Theme::Notebook, "Notebook"),
     ] {
         let button = gtk::ToggleButton::new();
         button.add_css_class("theme-choice");
@@ -297,6 +298,11 @@ pub fn build(
         overlay.add_css_class("theme-sample");
         let sample = Config {
             theme,
+            paper: if theme == Theme::Notebook {
+                crate::config::Paper::Ruled
+            } else {
+                config.paper
+            },
             shape: if theme == Theme::Paper {
                 Shape::Ticket
             } else {

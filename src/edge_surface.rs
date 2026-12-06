@@ -448,28 +448,10 @@ mod imp_windows {
         if (scale - 1.0).abs() < 0.05 {
             return css.to_owned();
         }
-        let col_w = scale_px(240);
-        let col_line = col_w - 1;
-        let replaced = css.replace(
-            "239px, var(--hairline) 239px, var(--hairline) 240px, transparent 240px",
-            &format!(
-                "\x01{col_line}px, var(--hairline) \x01{col_line}px, var(--hairline) \x01{col_w}px, transparent \x01{col_w}px"
-            ),
-        );
-        let bytes = replaced.as_bytes();
-        let mut out = String::with_capacity(replaced.len() + 256);
+        let bytes = css.as_bytes();
+        let mut out = String::with_capacity(css.len() + 256);
         let mut i = 0;
         while i < bytes.len() {
-            if bytes[i] == 0x01 {
-                i += 1;
-                while i < bytes.len()
-                    && (bytes[i].is_ascii_digit() || bytes[i] == b'p' || bytes[i] == b'x')
-                {
-                    out.push(bytes[i] as char);
-                    i += 1;
-                }
-                continue;
-            }
             let start = i;
             let prev_ok =
                 start == 0 || matches!(bytes[start - 1], b' ' | b'\t' | b'\n' | b':' | b'(' | b',');
@@ -495,12 +477,12 @@ mod imp_windows {
                                 && bytes[j + 2] != b'_'
                                 && bytes[j + 2] != b'-');
                         if next_ok {
-                            if let Ok(val) = replaced[start..j].parse::<f64>() {
+                            if let Ok(val) = css[start..j].parse::<f64>() {
                                 if val.abs() > 1.5 {
                                     let scaled = (val * scale).round() as i32;
                                     out.push_str(&format!("{scaled}px"));
                                 } else {
-                                    out.push_str(&replaced[start..j + 2]);
+                                    out.push_str(&css[start..j + 2]);
                                 }
                                 i = j + 2;
                                 continue;
@@ -509,7 +491,7 @@ mod imp_windows {
                     }
                 }
             }
-            let ch = replaced[i..].chars().next().unwrap();
+            let ch = css[i..].chars().next().unwrap();
             out.push(ch);
             i += ch.len_utf8();
         }

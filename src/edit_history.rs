@@ -454,4 +454,32 @@ mod tests {
         let redo = history.restore(true).unwrap();
         assert_eq!((redo.cursor, redo.selection), (10, 5));
     }
+
+    #[test]
+    fn highlight_and_circle_marks_round_trip_through_undo_and_redo() {
+        let mut state = EditState {
+            body: "Important note".into(),
+            ..EditState::default()
+        };
+        let mut history = History::new(state.clone(), || Duration::ZERO);
+        state.cursor = 9;
+        state.selection = 0;
+        state.spans = vec![
+            Span {
+                start: 0,
+                end: 9,
+                mark: Mark::Highlight,
+            },
+            Span {
+                start: 10,
+                end: 14,
+                mark: Mark::Circle,
+            },
+        ];
+        history.record(state.clone(), true);
+        let undone = history.restore(false).unwrap();
+        assert!(undone.state.spans.is_empty());
+        let redone = history.restore(true).unwrap();
+        assert_eq!(redone.state.spans, state.spans);
+    }
 }

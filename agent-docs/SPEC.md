@@ -98,7 +98,7 @@ The gear toggles one scrollable Settings drawer inside All Notes. Its width is 2
 
 | Section | Implemented controls |
 |---|---|
-| Appearance | Minimal/Paper/Playful; System/Light/Dark when Minimal is selected; Note edges Wavy/Clean only when Playful is selected. Font and canvas choices belong to the selected note editor, not Settings. |
+| Appearance | Minimal/Paper/Playful/Notebook; System/Light/Dark when Minimal is selected; Note edges Wavy/Clean only when Playful is selected. Font and canvas choices belong to the selected note editor, not Settings. |
 | Edge strip | Left/Right/Top/Bottom; Top/Center/Bottom on vertical edges or Left/Center/Right on horizontal edges; Reposition beneath Position; Visible notes 4/5; Tabs Classic/Stacked; Marker Pills/Bar. Presets save offsets 0/0.5/1. |
 | Behavior | Docked note timeout: Off / 1 / 2 / 5 minutes; Reduce motion, Hover to reveal and Launch at login switches at the bottom. Fullscreen/DND policies are config-file-only. |
 
@@ -122,13 +122,14 @@ Sources: [appearance.rs](../src/appearance.rs), [app.rs](../src/app.rs), [config
 | Minimal Light | Opaque white, colored top accent, smooth rounded rectangle. Inter. |
 | Minimal Dark | Opaque dark slate, colored top accent, smooth rounded rectangle. Inter. |
 | Playful | Wavy edges retain the original dark outline and offset shadow by default. Optional Clean edges use circular corners, a soft spread shadow, subtle outline and gently shaded note-color fill. Virgil. |
+| Notebook | Looseleaf-inspired cold-stock paper grain, warm umber shadow, four-side crimped edges on individual notes (cut edge with left spiral in All Notes), Notebook-only masking tape (docked) and steel clip (detached), folded color corner with crease, restrained ballpoint-blue accents, and hand-drawn Notebook icons. Kevin Sans (with Virgil fallback). |
 
 - Minimal's System mode reads GTK's prefer-dark flag/theme name. Light/Dark override it. Paper and Playful do not gain a separate dark appearance from this preference.
 - Font family, size, canvas and color are per-note controls available in individual docked/separate editors and the All Notes selected-note editor. Both share live changes and persistence. Font choices are Virgil, Inter, JetBrains Mono and Kalam. New notes follow their theme font until a family is chosen. Size and weight apply to title and body.
-- S/M/L body sizes are 14/17/20 px in every theme. Titles are 27/30/33 px in Paper/Playful and 25/28/31 px in Minimal. New styles default to Medium with weight 400. Previously saved whole-note bold uses 700, without a UI control.
+- S/M/L body sizes are 14/17/20 px in every theme. Titles are 27/30/33 px in Paper/Playful/Notebook and 25/28/31 px in Minimal. New styles default to Medium with weight 400. Previously saved whole-note bold uses 700, without a UI control. Font popovers include a Theme default choice to return an overridden note to the active theme's font.
 - Plain/Dots/Grid/Ruled patterns work in all themes. New notes use Plain; each note stores its own choice. Optional stored shape overrides also resolve over the global shape, but there is no shape picker. Minimal always draws the smooth rectangle; Paper Square is smooth and Ticket/Torn currently share the bottom-tear path; Playful Wavy retains the original waves on every edge; Playful Clean draws a rounded rectangle, including notes with stored shape overrides. The edge preference persists while another theme is selected.
 - The shared 16-color palette is stored as `yellow`, `blue`, `purple`, `green`, `orange`, `red`, `pink`, `lime`, `teal`, `cyan`, `indigo`, `magenta`, `brown`, `gray`, `black`, `white`. The original four appear as Amber, Blue, Lilac and Sage. Color supplies list/edge markers, Paper/Minimal accents and Playful fill; there is no separate Playful fill preference.
-- Bundled Virgil, Inter, JetBrains Mono and Kalam Regular/Bold TTF files are cached under `$XDG_CACHE_HOME/stickies/fonts` and registered with Fontconfig. An individual font failure logs a warning and registration continues; resource-registration failure can still stop UI initialization.
+- Bundled Virgil, Inter, JetBrains Mono, Kalam Regular/Bold and Kevin Sans Regular/Bold TTF files are cached under `$XDG_CACHE_HOME/stickies/fonts` and registered with Fontconfig. An individual font failure logs a warning and registration continues; resource-registration failure can still stop UI initialization.
 
 ## Configuration
 
@@ -140,7 +141,7 @@ Source: [config.rs](../src/config.rs); consumers are the modules above. Path: GL
 | `marker_offset` | `0.5` | Finite 0–1; along-edge position, with placement clamping. |
 | `edge_hover_enabled` | `true` | Boolean; permits hover reveal. False still permits click/action reveal. |
 | `launch_at_login` | `false` | Boolean; reconciles the autostart desktop entry. |
-| `theme` | `paper` | `minimal`, `paper`, `playful`; legacy `glass` loads as Minimal. |
+| `theme` | `paper` | `minimal`, `paper`, `playful`, `notebook`; legacy `glass` loads as Minimal. |
 | `playful_edges` | `wavy` | `wavy` or `clean`; only affects Playful. |
 | `appearance` | `system` | `system`, `light`, `dark`; controls Minimal's mode. |
 | legacy `font` | absent | Read for startup migration into existing note styles, then omitted on save. |
@@ -204,7 +205,7 @@ Sources: [storage.rs](../src/storage.rs), [note_session.rs](../src/note_session.
 - Text/color edits save after 750 ms of quiet time through one shared session; further edits reset the debounce. Per-note style and ordering-pin changes write immediately.
 - Title/body/color saves update the timestamp and refresh ordering/edge data. Failed text/color saves retain dirty buffers and display an error. Close, switch, dock replacement and initiating archive/delete operations flush first and stop if that flush fails. Failed style/pin writes retain the previous preference and report the error.
 - An active draft still whitespace-only in both title and body is soft-deleted when its last editing view leaves. Other shared views keep it alive. Existing blank notes and published notes remain. Save/cleanup failures retain the view for retry. On startup, storage transactionally removes remaining unpublished draft rows and their styles before loading any list. This also removes blank drafts left by a crash or forced exit without removing pre-existing blank notes.
-- Checklists persist as textual markers. No child-anchor objects are serialized. Schema 4 adds `notes.formatting`, a JSON array of bold/italic/underline/strike spans using Unicode character offsets in the plain body. Body and formatting save in one SQL update. SQL search uses literal `instr` matching with GLib Unicode case folding of title, body and query through a connection-local SQLite function. Folding includes case expansions such as `Straße`/`STRASSE`; it preserves accents and adds no normalization. Ordering still uses SQLite `NOCASE`.
+- Checklists persist as textual markers. No child-anchor objects are serialized. Schema 4 stores `notes.formatting`, a JSON array of bold/italic/underline/strike/highlight/circle spans using Unicode character offsets in the plain body. Body and formatting save in one SQL update. SQL search uses literal `instr` matching with GLib Unicode case folding of title, body and query through a connection-local SQLite function. Folding includes case expansions such as `Straße`/`STRASSE`; it preserves accents and adds no normalization. Ordering still uses SQLite `NOCASE`.
 - Storage uses a synchronous connection on the UI thread. The application does not configure WAL or a busy timeout and has no sync transport, accounts or application-level encryption.
 - SIGTERM, SIGHUP and SIGINT use GLib Unix signal sources to request normal application shutdown. Shutdown flushes every active shared note session before releasing its views, logs each failed flush with the note ID and error to stderr, and exits even after a failed write. GTK session registration is enabled; session-end notifications that GTK receives use the same shutdown path. SIGKILL, crashes and session termination without a delivered notification or catchable signal cannot flush pending text.
 

@@ -63,6 +63,7 @@ pub fn apply_note_font(
     style: &crate::config::NoteStyle,
 ) {
     let font = match config.font {
+        Font::Theme if config.theme == Theme::Notebook => "'Kevin Sans', 'Virgil 3 YOFF', cursive",
         Font::Theme if config.theme != Theme::Minimal => "'Virgil 3 YOFF', cursive",
         Font::Theme | Font::Grotesk => "Inter, sans-serif",
         Font::Mono => "'JetBrains Mono', monospace",
@@ -76,7 +77,7 @@ pub fn apply_note_font(
     };
     let body_size = 17 + adjustment;
     let title_size = match config.theme {
-        Theme::Paper | Theme::Playful => 30,
+        Theme::Paper | Theme::Playful | Theme::Notebook => 30,
         Theme::Minimal => 28,
     } + adjustment;
     let weight = match style.legacy_text_weight {
@@ -104,12 +105,17 @@ pub fn palette_css() -> String {
             } else {
                 "#23262b"
             };
+            let (nr, ng, nb) = crate::notebook::palette(color);
             format!(
                 ".icon-control.{class} {{ color: rgb({r},{g},{b}); }}
             .note-tab.{class} {{ --edge-accent: rgb({r},{g},{b}); }}
             .edge-result-color.{class}, .management .{class} .tag-bar, .current-color-dot.{class},
             .note-controls .color-swatch.{class} {{ background: rgb({r},{g},{b}); }}
             .note-controls .color-swatch.{class} {{ color: {swatch_ink}; }}
+            .notebook .note-controls .color-swatch.{class}, .notebook .current-color-dot.{class},
+            .management.notebook .{class} .tag-bar, .edge-notebook .edge-result-color.{class}
+            {{ background: rgb({nr},{ng},{nb}); }}
+            .edge-notebook .note-tab.{class} {{ --edge-accent: rgb({nr},{ng},{nb}); }}
             "
             )
         })
@@ -124,6 +130,7 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         ("#f8f7f3", "#2d2c29", "#7d7971", "#e3e0d8")
     };
     let font = match config.font {
+        Font::Theme if config.theme == Theme::Notebook => "'Kevin Sans', 'Virgil 3 YOFF', cursive",
         Font::Theme if config.theme != Theme::Minimal => "'Virgil 3 YOFF', cursive",
         Font::Theme | Font::Grotesk => "Inter, sans-serif",
         Font::Mono => "'JetBrains Mono', monospace",
@@ -233,7 +240,7 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         .note-footer menubutton {{ padding: 0; }}
         .current-color-dot {{ border-radius: 50%; border: 1px solid alpha(currentColor, .18); }}
         .note-popover contents {{ background: var(--rail-bg); color: var(--note-ink); border: 1px solid var(--rail-line); border-radius: 8px; padding: 8px; box-shadow: 0 2px 6px alpha(black, .12); font-family: Inter, sans-serif; font-size: 12px; }}
-        .note-popover > arrow {{ min-width: 10px; min-height: 6px; }}
+        .note-popover > arrow {{ min-width: 10px; min-height: 6px; background: var(--rail-bg); border: 1px solid var(--rail-line); }}
         popover.note-emoji, popover.note-emoji text {{ font-family: Inter, sans-serif; font-size: 13px; font-weight: 400; }}
         popover.note-emoji > contents {{ padding: 4px; }}
         popover.note-emoji emoji {{ font-size: 20px; padding: 3px; }}
@@ -241,12 +248,15 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         popover.note-emoji .emoji-section {{ min-width: 18px; min-height: 20px; padding: 2px; -gtk-icon-size: 14px; }}
         popover.note-emoji searchentry {{ font-size: 13px; min-height: 28px; padding: 2px 6px; }}
         .selection-tools button {{ min-width: 24px; min-height: 24px; padding: 4px; background: transparent; border: none; box-shadow: none; color: inherit; opacity: .85; }}
-        .note-more > button {{ background: transparent; border: none; box-shadow: none; border-radius: 6px; padding: 4px 8px; min-height: 24px; color: inherit; }}
-        .note-footer button:hover, .note-more > button:hover, .note-controls button:hover, .pattern-choices button:hover, .selection-tools button:hover {{ background-color: alpha(currentColor, .08); }}
+        .selection-tools .selection-divider {{ min-width: 1px; margin: 4px 2px; background: var(--rail-line); }}
+        .note-more > button, .note-more > checkbutton {{ background: transparent; border: none; box-shadow: none; border-radius: 6px; padding: 4px 8px; min-height: 24px; color: inherit; }}
+        .note-footer button:hover, .note-more > button:hover, .note-more > checkbutton:hover, .note-controls button:hover, .pattern-choices button:hover, .selection-tools button:hover {{ background-color: alpha(currentColor, .08); }}
         .selection-tools button:checked {{ background-color: var(--rail-selected); opacity: 1; }}
         .note-controls .color-swatch:hover {{ box-shadow: inset 0 0 0 20px alpha(black, .08); }}
         .font-choices button {{ min-width: 28px; min-height: 28px; padding: 3px 4px; border-radius: 6px; background: transparent; border: none; box-shadow: none; }}
         .font-choices button:checked {{ background: var(--rail-selected); }}
+        .font-default-choice {{ min-height: 24px; padding: 3px 8px; border-radius: 6px; font-family: Inter, sans-serif; font-size: 12px; }}
+        .font-default-choice:checked {{ background: var(--rail-selected); }}
         .note-more separator {{ margin: 5px 2px; background: var(--rail-line); min-height: 1px; }}
         .note-more .list-choices {{ margin-top: 6px; margin-bottom: 4px; }}
         .note-more .list-choices button {{ min-height: 24px; padding: 4px; border-radius: 6px; background: transparent; border: none; box-shadow: none; }}
@@ -254,12 +264,12 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         .pattern-choices button {{ min-width: 0; min-height: 0; padding: 4px; border-radius: 6px; background: transparent; border: none; box-shadow: none; color: inherit; }}
         .pattern-choices button:checked {{ background: var(--rail-selected); }}
         .note-controls .color-swatch {{ min-width: 22px; min-height: 22px; padding: 0; border-radius: 50%; color: #23262b; border: 1px solid alpha(currentColor, .18); box-shadow: none; }}
-        .individual:not(.minimal):not(.playful) .editor-card {{ padding: 28px 24px 26px 32px; }}
-        .individual:not(.minimal):not(.playful) .note-controls {{ --rail-selected: #ffe4c4; }}
-        .individual:not(.minimal):not(.playful) .inline-check,
-        .management:not(.minimal):not(.playful) .inline-check {{ min-height: 0; min-width: 0; padding: 0; margin: 0 7px 0 0; }}
-        .individual:not(.minimal):not(.playful) .inline-check check,
-        .management:not(.minimal):not(.playful) .inline-check check {{ min-width: 14px; min-height: 14px; padding: 0; margin: 0; -gtk-icon-size: 14px; border: 1.5px solid currentColor; border-radius: 2px; }}
+        .individual:not(.minimal):not(.playful):not(.notebook) .editor-card {{ padding: 28px 24px 26px 32px; }}
+        .individual:not(.minimal):not(.playful):not(.notebook) .note-controls {{ --rail-selected: #ffe4c4; }}
+        .individual:not(.minimal):not(.playful):not(.notebook) .inline-check,
+        .management:not(.minimal):not(.playful):not(.notebook) .inline-check {{ min-height: 0; min-width: 0; padding: 0; margin: 0 7px 0 0; }}
+        .individual:not(.minimal):not(.playful):not(.notebook) .inline-check check,
+        .management:not(.minimal):not(.playful):not(.notebook) .inline-check check {{ min-width: 14px; min-height: 14px; padding: 0; margin: 0; -gtk-icon-size: 14px; border: 1.5px solid currentColor; border-radius: 2px; }}
         .note-popover button {{ opacity: 1; }}
         .note-controls .color-swatch:disabled {{ opacity: .4; }}
 
@@ -272,9 +282,30 @@ pub fn paper_background(
     color: Rc<std::cell::Cell<NoteColor>>,
     seed: Rc<std::cell::Cell<u64>>,
 ) -> gtk::DrawingArea {
+    paper_background_for(config, color, seed, |_| crate::notebook::Binding::Spiral)
+}
+
+pub fn paper_background_for(
+    config: Rc<RefCell<Config>>,
+    color: Rc<std::cell::Cell<NoteColor>>,
+    seed: Rc<std::cell::Cell<u64>>,
+    binding: impl Fn(&Config) -> crate::notebook::Binding + 'static,
+) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_draw_func(move |_, cr, width, height| {
         let config = config.borrow();
+        if config.theme == Theme::Notebook {
+            crate::notebook::paper(
+                cr,
+                width,
+                height,
+                &config,
+                color.get(),
+                seed.get(),
+                binding(&config),
+            );
+            return;
+        }
         let wavy = config.theme == Theme::Playful && !config.clean_playful();
         let inset = if wavy { 20 } else { 16 };
         let w = f64::from(width - inset).max(1.);
@@ -319,7 +350,7 @@ pub fn paper_background(
         let (r, g, b, a) = match config.theme {
             Theme::Minimal if dark(&config) => (39. / 255., 44. / 255., 50. / 255., 1.),
             Theme::Minimal => (1., 1., 1., 1.),
-            Theme::Paper => (1., 0.966, 0.864, 1.),
+            Theme::Paper | Theme::Notebook => (1., 0.966, 0.864, 1.),
             Theme::Playful => {
                 let (r, g, b) = color.get().fill();
                 (r, g, b, 1.)
@@ -417,6 +448,10 @@ pub fn paper_background(
 
 /// Keep the note and its docked pointer clipping on the same outline.
 pub(super) fn note_outline(cr: &gtk::cairo::Context, w: f64, h: f64, config: &Config, seed: u64) {
+    if config.theme == Theme::Notebook {
+        crate::notebook::outline(cr, w, h, seed);
+        return;
+    }
     if config.clean_playful() {
         let radius = 22_f64.min(w / 4.).min(h / 4.);
         let quarter = std::f64::consts::FRAC_PI_2;

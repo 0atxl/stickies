@@ -174,6 +174,14 @@ impl NoteControls {
                 families.append(&button);
                 fonts.push((button, font));
             }
+            let default_font = gtk::ToggleButton::with_label("Theme default");
+            default_font.add_css_class("font-default-choice");
+            default_font.set_tooltip_text(Some("Use the active theme's default font"));
+            if let Some((first, _)) = fonts.first() {
+                default_font.set_group(Some(first));
+            }
+            fonts.push((default_font.clone(), Font::Theme));
+            typography.prepend(&default_font);
             typography.prepend(&families);
             popup(&text, &typography)
         };
@@ -232,37 +240,19 @@ impl NoteControls {
             bullet = Some(bullets);
             numbered = Some(numbers);
         }
-        let command = |icon, label, accessible| {
-            if surface == Surface::Preview {
-                let button = ui_assets::icon(icon, accessible);
-                button.remove_css_class("icon-control");
-                button
-            } else {
-                action(icon, label, accessible)
-            }
-        };
-        let copy = command("copy", "Copy", "Copy text");
+        let copy = action("copy", "Copy", "Copy text");
         let archive =
-            (surface == Surface::Preview).then(|| command("archive", "Archive", "Archive note"));
+            (surface == Surface::Preview).then(|| action("archive", "Archive", "Archive note"));
         let restore =
-            (surface == Surface::Preview).then(|| command("restore", "Restore", "Restore note"));
-        let delete = command("delete", "Delete", "Delete note");
+            (surface == Surface::Preview).then(|| action("restore", "Restore", "Restore note"));
+        let delete = action("delete", "Delete", "Delete note");
         delete.add_css_class("delete-action");
-        let actions = if surface == Surface::Preview {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            row.add_css_class("list-choices");
-            row.set_homogeneous(true);
-            commands.append(&row);
-            row
-        } else {
-            commands.clone()
-        };
-        actions.append(&copy);
+        commands.append(&copy);
         if let Some(button) = &archive {
-            actions.append(button);
+            commands.append(button);
         }
         if let Some(button) = &restore {
-            actions.append(button);
+            commands.append(button);
             button.set_visible(false);
         }
         if surface == Surface::Docked {
@@ -280,10 +270,8 @@ impl NoteControls {
             commands.append(&button);
             button
         });
-        if surface != Surface::Preview {
-            commands.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        }
-        actions.append(&delete);
+        commands.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        commands.append(&delete);
         let more_popover = popup(&more, &commands);
         let panels = [&color_popover, &text_popover, &more_popover];
         for panel in panels {
@@ -427,11 +415,8 @@ impl NoteControls {
         for (button, paper) in &self.patterns {
             button.set_active(style.paper.unwrap_or(Paper::Plain) == *paper);
         }
-        let font = match style.font.unwrap_or(Font::Theme) {
-            Font::Theme if theme == Theme::Minimal => Font::Grotesk,
-            Font::Theme => Font::Handwritten,
-            font => font,
-        };
+        let font = style.font.unwrap_or(Font::Theme);
+        let _ = theme;
         for (button, value) in &self.fonts {
             button.set_active(font == *value);
         }
@@ -523,37 +508,39 @@ fn pattern_sample(paper: Paper) -> gtk::DrawingArea {
     let sample = gtk::DrawingArea::new();
     sample.set_content_width(crate::edge_surface::scale_px(28));
     sample.set_content_height(crate::edge_surface::scale_px(22));
+    sample.set_halign(gtk::Align::Center);
+    sample.set_valign(gtk::Align::Center);
     sample.set_draw_func(move |area, cr, width, height| {
         let ink = area.color();
+        cr.scale(f64::from(width) / 28., f64::from(height) / 22.);
         cr.set_source_rgba(
             ink.red().into(),
             ink.green().into(),
             ink.blue().into(),
-            0.55,
+            0.78,
         );
         cr.set_line_width(1.);
         match paper {
-            Paper::Plain => {
-                cr.rectangle(2.5, 2.5, (width - 5) as f64, (height - 5) as f64);
-            }
+            Paper::Plain => cr.rectangle(3.5, 3.5, 21., 15.),
             Paper::Dots => {
-                for x in (4..width).step_by(7) {
-                    for y in (4..height).step_by(7) {
+                for x in [5., 11., 17., 23.] {
+                    for y in [5., 11., 17.] {
                         cr.new_sub_path();
-                        cr.arc(x as f64, y as f64, 1., 0., std::f64::consts::TAU);
+                        cr.arc(x, y, 1.15, 0., std::f64::consts::TAU);
                     }
                 }
                 let _ = cr.fill();
+                return;
             }
             Paper::Grid | Paper::Ruled => {
-                for y in (4..height).step_by(7) {
-                    cr.move_to(2., y as f64 + 0.5);
-                    cr.line_to((width - 2) as f64, y as f64 + 0.5);
+                for y in [5.5, 10.5, 15.5] {
+                    cr.move_to(3., y);
+                    cr.line_to(25., y);
                 }
                 if paper == Paper::Grid {
-                    for x in (4..width).step_by(7) {
-                        cr.move_to(x as f64 + 0.5, 2.);
-                        cr.line_to(x as f64 + 0.5, (height - 2) as f64);
+                    for x in [6.5, 11.5, 16.5, 21.5] {
+                        cr.move_to(x, 3.);
+                        cr.line_to(x, 19.);
                     }
                 }
             }

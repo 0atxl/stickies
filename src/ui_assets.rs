@@ -74,6 +74,8 @@ pub fn register() -> Result<(), Box<dyn std::error::Error>> {
         "JetBrainsMono.ttf",
         "Kalam-Regular.ttf",
         "Kalam-Bold.ttf",
+        "KevinSans-Regular.ttf",
+        "KevinSans-Bold.ttf",
     ] {
         let register_font = || -> Result<(), Box<dyn std::error::Error>> {
             std::fs::create_dir_all(&cache)?;
@@ -111,6 +113,7 @@ pub fn edge_icon(name: &str, label: &str) -> gtk::Button {
     image.set_content_height(size);
     image.set_valign(gtk::Align::Center);
     image.set_halign(gtk::Align::Center);
+    image.set_widget_name(&format!("stickies-edge-{name}"));
     let asset = match name {
         "plus" => "new",
         "grid" => "notes",
@@ -150,8 +153,23 @@ fn icon_mask(path: &str, px: i32) -> gtk::cairo::ImageSurface {
         if let Some(mask) = masks.borrow().get(&key).cloned() {
             return mask;
         }
-        let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_resource_at_scale(path, px, px, true)
-            .expect("bundled icon");
+        let pixbuf = match gtk::gdk_pixbuf::Pixbuf::from_resource_at_scale(path, px, px, true) {
+            Ok(pixbuf) => pixbuf,
+            Err(error) => {
+                eprintln!("Warning: could not load icon {path}: {error}");
+                let stride = gtk::cairo::Format::A8.stride_for_width(px as u32).unwrap() as usize;
+                let mask = gtk::cairo::ImageSurface::create_for_data(
+                    vec![0u8; stride * px as usize],
+                    gtk::cairo::Format::A8,
+                    px,
+                    px,
+                    stride as i32,
+                )
+                .unwrap();
+                masks.borrow_mut().insert(key, mask.clone());
+                return mask;
+            }
+        };
         let bytes = pixbuf.read_pixel_bytes();
         let stride = gtk::cairo::Format::A8.stride_for_width(px as u32).unwrap() as usize;
         let size = px as usize;
@@ -214,62 +232,124 @@ fn set_icon(image: &gtk::DrawingArea, path: &str) {
     });
 }
 
+fn in_notebook(widget: &gtk::Widget) -> bool {
+    std::iter::successors(Some(widget.clone()), |w| w.parent())
+        .any(|w| w.has_css_class("notebook") || w.has_css_class("edge-notebook"))
+}
+
+fn has_resource(path: &str) -> bool {
+    gio::resources_get_info(path, gio::ResourceLookupFlags::NONE).is_ok()
+}
+
 pub fn refresh_icons(widget: &gtk::Widget, playful: bool, filled_pins: bool) {
-    if let Ok(image) = widget.clone().downcast::<gtk::DrawingArea>()
-        && let Some(name) = image.widget_name().strip_prefix("stickies-icon-")
-    {
-        let filled = filled_pins
-            && name == "pin"
-            && image
-                .parent()
-                .and_downcast::<gtk::ToggleButton>()
-                .is_some_and(|b| b.is_active());
-        let state = if playful {
-            if filled {
-                "playful-filled"
+    let notebook = in_notebook(widget);
+    refresh_icons_inner(widget, playful, notebook, filled_pins);
+}
+
+fn refresh_icons_inner(widget: &gtk::Widget, playful: bool, notebook: bool, filled_pins: bool) {
+    if let Ok(image) = widget.clone().downcast::<gtk::DrawingArea>() {
+        if let Some(name) = image.widget_name().strip_prefix("stickies-edge-") {
+            let state = if notebook {
+                "notebook-edge"
             } else {
-                "playful-outline"
-            }
-        } else if filled {
-            "standard-filled"
-        } else {
-            "standard-icon"
-        };
-        if !image.has_css_class(state) {
-            let asset = match name {
-                "plus" => "plus-new-note",
-                "settings" => "settings-gear",
-                "popout" => "pop-out-window",
-                "more" => "more-dots",
-                "pin" if filled => "pin-filled",
-                other => other,
+                "standard-edge"
             };
-            let path = if playful
-                && !matches!(
-                    name,
-                    "copy" | "delete" | "bullets" | "numbering" | "restore"
-                ) {
-                format!("/dev/stickies/Stickies/icons/playful/{asset}.svg")
+            if !image.has_css_class(state) {
+                let candidate = format!("/dev/stickies/Stickies/notebook/icon-{name}.svg");
+                let path = if notebook && has_resource(&candidate) {
+                    candidate
+                } else {
+                    let asset = match name {
+                        "plus" => "new",
+                        "grid" => "notes",
+                        _ => "search",
+                    };
+                    format!("/dev/stickies/Stickies/icons/edge/{asset}.svg")
+                };
+                set_icon(&image, &path);
+                for class in ["notebook-edge", "standard-edge"] {
+                    image.remove_css_class(class);
+                }
+                image.add_css_class(state);
+            }
+        } else if let Some(name) = image.widget_name().strip_prefix("stickies-icon-") {
+            let filled = filled_pins
+                && name == "pin"
+                && image
+                    .parent()
+                    .and_downcast::<gtk::ToggleButton>()
+                    .is_some_and(|b| b.is_active());
+            let state = if notebook {
+                if filled {
+                    "notebook-filled"
+                } else {
+                    "notebook-icon"
+                }
+            } else if playful {
+                if filled {
+                    "playful-filled"
+                } else {
+                    "playful-outline"
+                }
             } else if filled {
-                "/dev/stickies/Stickies/icons/stickies-pin-filled-symbolic.svg".to_string()
+                "standard-filled"
             } else {
-                format!("/dev/stickies/Stickies/icons/stickies-{name}-symbolic.svg")
+                "standard-icon"
             };
-            set_icon(&image, &path);
-            for class in [
-                "playful-filled",
-                "playful-outline",
-                "standard-icon",
-                "standard-filled",
-            ] {
-                image.remove_css_class(class);
+            if !image.has_css_class(state) {
+                let notebook_asset = if name == "pin" && filled {
+                    "pin-filled"
+                } else {
+                    name
+                };
+                let notebook_path =
+                    format!("/dev/stickies/Stickies/notebook/icon-{notebook_asset}.svg");
+                let playful_asset = match name {
+                    "plus" => "plus-new-note",
+                    "settings" => "settings-gear",
+                    "popout" => "pop-out-window",
+                    "more" => "more-dots",
+                    "pin" if filled => "pin-filled",
+                    other => other,
+                };
+                let path = if notebook && has_resource(&notebook_path) {
+                    notebook_path
+                } else if playful
+                    && !matches!(
+                        name,
+                        "copy"
+                            | "delete"
+                            | "bullets"
+                            | "numbering"
+                            | "restore"
+                            | "highlight"
+                            | "circle"
+                    )
+                {
+                    format!("/dev/stickies/Stickies/icons/playful/{playful_asset}.svg")
+                } else if filled {
+                    "/dev/stickies/Stickies/icons/stickies-pin-filled-symbolic.svg".to_string()
+                } else {
+                    format!("/dev/stickies/Stickies/icons/stickies-{name}-symbolic.svg")
+                };
+                set_icon(&image, &path);
+                for class in [
+                    "notebook-icon",
+                    "notebook-filled",
+                    "playful-filled",
+                    "playful-outline",
+                    "standard-icon",
+                    "standard-filled",
+                ] {
+                    image.remove_css_class(class);
+                }
+                image.add_css_class(state);
             }
-            image.add_css_class(state);
         }
     }
     let mut child = widget.first_child();
     while let Some(w) = child {
-        refresh_icons(&w, playful, filled_pins);
+        refresh_icons_inner(&w, playful, notebook, filled_pins);
         child = w.next_sibling();
     }
 }

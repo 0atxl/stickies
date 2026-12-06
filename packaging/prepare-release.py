@@ -123,7 +123,7 @@ def main():
         "Distribute this exact source archive and PKGBUILD alongside the Arch binary package.\n"
         "Tell recipients to obtain matching source from the same GitHub release assets.\n"
         "No release tag or published download URL has been selected by this preparation.\n"
-        "Application licence: MPL-2.0. Embedded fonts retain their original OFL-1.1 notices.\n"
+        "Application licence: MPL-2.0. Embedded fonts and Notebook theme assets retain their original OFL-1.1/MIT notices.\n"
     )
     files["SOURCE-INFO.txt"] = source_info.encode()
     files["SOURCE-MANIFEST.sha256"] = "".join(

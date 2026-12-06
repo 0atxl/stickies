@@ -23,17 +23,44 @@
   <file>icons/playful/pop-out-window.svg</file>
   <file>icons/playful/settings-gear.svg</file>
   <file>icons/playful/sort.svg</file>
-<file>icons/stickies-pin-filled-symbolic.svg</file>
-<file>icons/stickies-checklist-symbolic.svg</file>
-<file>icons/edge/new.svg</file>
-<file>icons/edge/search.svg</file>
-<file>icons/edge/notes.svg</file>
-<file>fonts/Kalam-Regular.ttf</file>
-<file>fonts/Kalam-Bold.ttf</file>
-<file>fonts/Kalam-LICENSE.txt</file>
-<file>icons/stickies-copy-symbolic.svg</file>
-<file>icons/stickies-delete-symbolic.svg</file>
-<file>icons/stickies-bullets-symbolic.svg</file>
-<file>icons/stickies-numbering-symbolic.svg</file>
-<file>icons/stickies-restore-symbolic.svg</file>
+  <file>icons/stickies-pin-filled-symbolic.svg</file>
+  <file>icons/stickies-checklist-symbolic.svg</file>
+  <file>icons/edge/new.svg</file>
+  <file>icons/edge/search.svg</file>
+  <file>icons/edge/notes.svg</file>
+  <file>fonts/Kalam-Regular.ttf</file>
+  <file>fonts/Kalam-Bold.ttf</file>
+  <file>fonts/Kalam-LICENSE.txt</file>
+  <file>fonts/KevinSans-Regular.ttf</file>
+  <file>fonts/KevinSans-Bold.ttf</file>
+  <file>fonts/Notebook-LICENSE.txt</file>
+  <file>icons/stickies-copy-symbolic.svg</file>
+  <file>icons/stickies-delete-symbolic.svg</file>
+  <file>icons/stickies-bullets-symbolic.svg</file>
+  <file>icons/stickies-numbering-symbolic.svg</file>
+  <file>icons/stickies-restore-symbolic.svg</file>
+  <file>icons/stickies-highlight-symbolic.svg</file>
+  <file>icons/stickies-circle-symbolic.svg</file>
+  <file>notebook/cloud.png</file>
+  <file>notebook/fibre.png</file>
+  <file>notebook/relief.png</file>
+  <file>notebook/icon-archive.svg</file>
+  <file>notebook/icon-bullets.svg</file>
+  <file>notebook/icon-checklist.svg</file>
+  <file>notebook/icon-circle.svg</file>
+  <file>notebook/icon-close.svg</file>
+  <file>notebook/icon-copy.svg</file>
+  <file>notebook/icon-delete.svg</file>
+  <file>notebook/icon-grid.svg</file>
+  <file>notebook/icon-highlight.svg</file>
+  <file>notebook/icon-more.svg</file>
+  <file>notebook/icon-numbering.svg</file>
+  <file>notebook/icon-pin.svg</file>
+  <file>notebook/icon-pin-filled.svg</file>
+  <file>notebook/icon-plus.svg</file>
+  <file>notebook/icon-popout.svg</file>
+  <file>notebook/icon-restore.svg</file>
+  <file>notebook/icon-search.svg</file>
+  <file>notebook/icon-settings.svg</file>
+  <file>notebook/icon-sort.svg</file>
 </gresource></gresources>

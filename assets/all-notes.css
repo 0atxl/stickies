@@ -31,6 +31,7 @@
 .management menubutton.icon-control { padding: 0; }
 .management button:disabled { opacity: .4; }
 .management popover > contents { background: var(--rail-bg); color: var(--note-ink); border: 1px solid var(--rail-line); border-radius: 8px; padding: 8px; box-shadow: 0 2px 6px alpha(black, .12); }
+.management popover > arrow { background: var(--rail-bg); border: 1px solid var(--rail-line); }
 .management popover:not(.note-popover) button { box-shadow: none; background: transparent; color: var(--ink); padding: 4px 8px; min-height: 24px; font-size: 12px; border: none; }
 .management .appearance-panel { background: var(--app-bg); padding: 16px 14px; }
 .management button { font-weight: 400; }
@@ -55,8 +56,8 @@
 .management toast { padding: 4px 8px; border-spacing: 4px; border-radius: 12px; margin-bottom: 16px; font-size: 12px; }
 .management toast button { min-width: 24px; min-height: 24px; padding: 2px 6px; color: inherit; }
 
-.management .collection-filters { padding: 8px 18px; border-bottom: 1px solid var(--hairline); }
-.management .collection-filters button { min-height: 26px; padding: 2px 8px; font-size: 12px; border: none; box-shadow: none; background: transparent; color: var(--muted); border-radius: 5px; }
+.management .collection-filters { padding: 10px 10px 8px; border-bottom: 1px solid var(--hairline); }
+.management .collection-filters button { min-height: 24px; padding: 0 11px; font-size: 12px; border: none; box-shadow: none; background: transparent; color: var(--muted); border-radius: 14px; }
 .management .collection-filters button.selected { background: var(--focus); color: white; }
 .management .save-indicator { min-height: 16px; color: var(--muted); font-size: 12px; }
 .management .save-dot { opacity: .35; }
@@ -77,7 +78,7 @@
 .management.playful .note-list row { border-left: 2px solid transparent; border-radius: 8px; }
 .management.playful .note-list row:selected { background: var(--selected); border-left-color: transparent; }
 
-.management.playful .appearance-panel { background: #faf9fc; }
+.management.playful .appearance-panel { background: #fffefe; }
 .management.playful .segments button:checked { background: var(--selected); }
 
 /* Minimal uses opaque light and dark surfaces. */
@@ -121,42 +122,31 @@
 .management .collection-filters button { border-radius: 16px; }
 
 /* Paper reference pass: preserve the compact frame and give the note more room. */
-.management:not(.minimal):not(.playful) { --app-bg: #fff7e9; --ink: #302922; --muted: #82786d; --hairline: #ece3d5; --selected: #ffe6c9; --focus: #f77f25; }
-.management:not(.minimal):not(.playful) .main-header { min-height: 58px; }
-.management:not(.minimal):not(.playful) .collection-filters {
-  padding: 10px 18px; border-bottom: none;
-  background-image: linear-gradient(to right, transparent 239px, var(--hairline) 239px, var(--hairline) 240px, transparent 240px);
-}
-.management:not(.minimal):not(.playful) .collection-filters button { min-height: 24px; padding: 0 13px; }
-.management:not(.minimal):not(.playful) .row-content { min-height: 55px; padding-right: 10px; border-radius: 8px; }
-.management:not(.minimal):not(.playful) .note-list row {
+.management:not(.minimal):not(.playful):not(.notebook) { --app-bg: #fff7e9; --ink: #302922; --muted: #82786d; --hairline: #ece3d5; --selected: #ffe6c9; --focus: #f77f25; }
+.management:not(.minimal):not(.playful):not(.notebook) .main-header { min-height: 58px; }
+.management:not(.minimal):not(.playful):not(.notebook) .collection-filters button.selected { background: var(--focus); color: #241b14; }
+.management:not(.minimal):not(.playful):not(.notebook) .row-content { min-height: 55px; padding-right: 10px; border-radius: 8px; }
+.management:not(.minimal):not(.playful):not(.notebook) .note-list row {
   border: none; border-bottom: 1px solid var(--hairline); border-radius: 0;
   padding-bottom: 5px; margin-bottom: 5px;
 }
-.management:not(.minimal):not(.playful) .note-list row:selected { background: transparent; }
-.management:not(.minimal):not(.playful) .note-list row:selected .row-content { background: var(--selected); }
-.management:not(.minimal):not(.playful) .tag-bar { margin-left: 7px; margin-right: 10px; }
-.management:not(.minimal):not(.playful) .row-snippet { font-size: 11px; }
-.management:not(.minimal):not(.playful) .editor-region { padding: 10px 18px 8px; }
-.management:not(.minimal):not(.playful) .inline-content { padding: 24px 24px 22px 32px; }
-.management:not(.minimal):not(.playful) .metadata { font-size: 10px; }
+.management:not(.minimal):not(.playful):not(.notebook) .note-list row:selected { background: transparent; }
+.management:not(.minimal):not(.playful):not(.notebook) .note-list row:selected .row-content { background: var(--selected); }
+.management:not(.minimal):not(.playful):not(.notebook) .tag-bar { margin-left: 7px; margin-right: 10px; }
+.management:not(.minimal):not(.playful):not(.notebook) .row-snippet { font-size: 11px; }
+.management:not(.minimal):not(.playful):not(.notebook) .editor-region { padding: 10px 18px 8px; }
+.management:not(.minimal):not(.playful):not(.notebook) .inline-content { padding: 24px 24px 22px 32px; }
+.management:not(.minimal):not(.playful):not(.notebook) .metadata { font-size: 10px; }
 
 .management .row-date { font-size: 10px; color: var(--muted); font-weight: 400; }
 
-.management:not(.minimal):not(.playful) .note-list { padding-top: 8px; }
-.management:not(.minimal):not(.playful) .list-column { border-top: 1px solid var(--hairline); }
+.management:not(.minimal):not(.playful):not(.notebook) .note-list { padding-top: 8px; }
 
 /* Playful review: compact content, prominent title, and pink selections. */
 .management.playful { --app-bg: #fffefe; --ink: #202923; --muted: #77797c; --hairline: #e6e1e5; --selected: #ffe5ee; --focus: #ff4f91; }
 .management.playful .main-header { min-height: 58px; }
-.management.playful .collection-filters {
-  padding: 10px 18px; border-bottom: none;
-  background-image: linear-gradient(to right, transparent 239px, var(--hairline) 239px, var(--hairline) 240px, transparent 240px);
-}
-.management.playful .collection-filters button { min-height: 24px; padding: 0 13px; }
-.management.playful .collection-filters button.selected { background: var(--focus); }
+.management.playful .collection-filters button.selected { background: var(--focus); color: #202923; }
 .management.playful .note-list { padding-top: 8px; }
-.management.playful .list-column { border-top: 1px solid var(--hairline); }
 .management.playful .row-content { min-height: 55px; padding-right: 10px; border-radius: 8px; }
 .management.playful .note-list row {
   border: none; border-bottom: 1px solid var(--hairline); border-radius: 0;
@@ -176,13 +166,8 @@
   --hairline: #e0e5ec; --selected: #eaf3ff; --focus: #1687ff; --panel-bg: #ffffff;
 }
 .management.minimal:not(.minimal-dark) .main-header { min-height: 58px; }
-.management.minimal:not(.minimal-dark) .collection-filters {
-  padding: 10px 18px; border-bottom: none;
-  background-image: linear-gradient(to right, transparent 239px, var(--hairline) 239px, var(--hairline) 240px, transparent 240px);
-}
-.management.minimal:not(.minimal-dark) .collection-filters button { min-height: 24px; padding: 0 13px; }
+.management.minimal:not(.minimal-dark) .collection-filters button.selected { background: var(--focus); color: white; }
 .management.minimal:not(.minimal-dark) .note-list { padding-top: 8px; }
-.management.minimal:not(.minimal-dark) .list-column { border-top: 1px solid var(--hairline); }
 .management.minimal:not(.minimal-dark) .row-content { min-height: 55px; padding-right: 10px; border-radius: 8px; }
 .management.minimal:not(.minimal-dark) .note-list row {
   border: none; border-bottom: 1px solid var(--hairline); border-radius: 0;
@@ -202,13 +187,7 @@
   --hairline: #414953; --selected: #34465e; --focus: #66adff; --panel-bg: #272c32;
 }
 .management.minimal-dark .main-header { min-height: 58px; }
-.management.minimal-dark .collection-filters {
-  padding: 10px 18px; border-bottom: none;
-  background-image: linear-gradient(to right, transparent 239px, var(--hairline) 239px, var(--hairline) 240px, transparent 240px);
-}
-.management.minimal-dark .collection-filters button { min-height: 24px; padding: 0 13px; }
 .management.minimal-dark .note-list { padding-top: 8px; }
-.management.minimal-dark .list-column { border-top: 1px solid var(--hairline); }
 .management.minimal-dark .row-content { min-height: 55px; padding-right: 10px; border-radius: 8px; }
 .management.minimal-dark .note-list row {
   border: none; border-bottom: 1px solid var(--hairline); border-radius: 0;
@@ -223,6 +202,11 @@
 .management.minimal-dark .metadata { font-size: 10px; }
 
 .management.minimal-dark .collection-filters button.selected { background: var(--focus); color: #17212d; }
+.management.notebook .main-header { min-height: 58px; }
+.management.notebook .note-list { padding-top: 8px; }
+.management.notebook .row-content { min-height: 55px; padding-right: 10px; }
+.management.notebook .tag-bar { margin: 12px 10px 12px 7px; }
+.management.notebook .editor-region { padding: 10px 18px 8px; }
 
 /* Requested consistency correction; keep theme palettes and note silhouettes separate. */
 .management { border-radius: 12px; }
@@ -234,7 +218,7 @@
 .management .segments button + button { border-left-color: var(--hairline); }
 .management .theme-sample, .management .empty-action { border-radius: 8px; }
 .management .appearance-drawer { background: var(--app-bg); color: var(--ink); border-left: 1px solid var(--hairline); }
-.management.playful .appearance-drawer { background: #faf9fc; }
+.management.playful .appearance-drawer { background: #fffefe; }
 .management.minimal .appearance-drawer { background: var(--panel-bg); }
 .management .appearance-header { min-height: 24px; padding: 10px 12px; color: var(--ink); }
 .management .appearance-header label { font-size: 16px; font-weight: 600; }

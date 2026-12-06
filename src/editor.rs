@@ -89,10 +89,19 @@ impl Editor {
         let color = Rc::new(Cell::new(session.color()));
         let style = session.style();
         let resolved = Rc::new(RefCell::new(style.resolve(&config.borrow())));
-        let background = appearance::paper_background(
+        let background = appearance::paper_background_for(
             resolved.clone(),
             color.clone(),
             Rc::new(Cell::new(session.id().value())),
+            move |config| {
+                if docked {
+                    crate::notebook::Binding::Tape {
+                        bottom: config.edge == crate::config::ScreenEdge::Top,
+                    }
+                } else {
+                    crate::notebook::Binding::Clip
+                }
+            },
         );
         let sheet = gtk::Overlay::new();
         sheet.set_hexpand(true);
@@ -260,7 +269,7 @@ impl Editor {
             &root,
             &title,
             &body,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
         );
         appearance::apply_note_font(&font_provider, &font_class, &resolved.borrow(), &style);
         let editor = Rc::new(Self {
@@ -324,7 +333,7 @@ impl Editor {
                     && !editor.syncing_style.get()
                 {
                     let mut style = editor.session.style();
-                    style.font = Some(font);
+                    style.font = (font != crate::config::Font::Theme).then_some(font);
                     editor.session.set_style(style);
                     editor.activity();
                 }
@@ -577,6 +586,7 @@ impl Editor {
             ),
             ("playful", config.theme == Theme::Playful),
             ("clean-note", config.clean_playful()),
+            ("notebook", config.theme == Theme::Notebook),
         ] {
             if enabled {
                 self.root.add_css_class(class);

@@ -25,6 +25,7 @@ pub enum Theme {
     Minimal,
     Paper,
     Playful,
+    Notebook,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -536,6 +537,20 @@ mod tests {
             "future_setting = true\n"
         );
 
+        fs::remove_dir_all(directory).expect("test directory should be removable");
+    }
+
+    #[test]
+    fn notebook_theme_round_trips_through_config_save_and_load() {
+        let directory = test_directory("notebook-theme");
+        let path = directory.join("config.toml");
+        let config = Config {
+            theme: Theme::Notebook,
+            ..Config::default()
+        };
+        config.save(&path).expect("notebook config should save");
+        let loaded = Config::load(&path).expect("notebook config should load");
+        assert_eq!(loaded.theme, Theme::Notebook);
         fs::remove_dir_all(directory).expect("test directory should be removable");
     }
 }
