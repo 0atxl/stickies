@@ -88,7 +88,7 @@ struct PositionControls {
 impl PositionControls {
     fn sync(&self) {
         self.syncing.set(true);
-        let config = self.current.borrow();
+        let config = self.current.borrow().clone();
         for (button, edge) in self.edges.iter().zip([
             ScreenEdge::Left,
             ScreenEdge::Right,

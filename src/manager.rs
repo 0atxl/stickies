@@ -128,15 +128,21 @@ impl ManagerUi {
         // Keep a hidden draft in the preview without changing the list selection.
         // Its first successful content save makes the usual creation selection.
         let mut preferred = preferred;
-        if let Some((id, _)) = self.draft_preview.get()
-            && self.storage.is_draft(id).ok() == Some(false)
-        {
-            self.draft_preview.set(None);
-            if self.collection.get() == NoteCollection::Archived {
-                self.collection.set(NoteCollection::default());
+        if let Some((id, _)) = self.draft_preview.get() {
+            match self.storage.is_draft(id) {
+                Ok(true) => (),
+                Ok(false) => {
+                    self.draft_preview.set(None);
+                    if self.collection.get() == NoteCollection::Archived {
+                        self.collection.set(NoteCollection::default());
+                    }
+                    self.search.set_text("");
+                    preferred = Some(id);
+                }
+                Err(_) => {
+                    self.draft_preview.set(None);
+                }
             }
-            self.search.set_text("");
-            preferred = Some(id);
         }
         match self.storage.has_notes() {
             Ok(has_notes) => {
@@ -526,11 +532,15 @@ impl ManagerUi {
                     .map(|s| s.to_string())
                     .unwrap_or_default()
             };
-            self.dates.set_text(&format!(
-                "Created {}   ·   Updated {}",
-                date(created),
-                date(updated)
-            ));
+            if created < 0 {
+                self.dates.set_text("Draft");
+            } else {
+                self.dates.set_text(&format!(
+                    "Created {}   ·   Updated {}",
+                    date(created),
+                    date(updated)
+                ));
+            }
         }
     }
     fn create(self: &Rc<Self>) {
@@ -566,7 +576,13 @@ impl ManagerUi {
         if !self.flush() {
             return;
         }
-        let result = match change {
+        let was_draft = self.storage.is_draft(id).unwrap_or(false);
+        let effective = if was_draft && change == ManagerChange::Archive {
+            ManagerChange::Delete
+        } else {
+            change
+        };
+        let result = match effective {
             ManagerChange::Pin => {
                 let session = self.session.borrow().clone();
                 if let Some(session) = session {
@@ -580,20 +596,20 @@ impl ManagerUi {
         if let Err(e) = result {
             self.sync_editor();
             // Live pin failures are already reported by the shared session.
-            if change != ManagerChange::Pin || self.session.borrow().is_none() {
+            if effective != ManagerChange::Pin || self.session.borrow().is_none() {
                 self.message(&format!("Could not update note: {e}"));
             }
             return;
         }
-        if matches!(change, ManagerChange::Archive | ManagerChange::Delete) {
+        if matches!(effective, ManagerChange::Archive | ManagerChange::Delete) {
             self.draft_preview.set(None);
             self.subscription.borrow_mut().take();
             self.session.borrow_mut().take();
             self.selected.set(None);
         }
-        (self.callbacks.changed)(id, change);
+        (self.callbacks.changed)(id, effective);
         self.refresh(None);
-        if change == ManagerChange::Delete {
+        if effective == ManagerChange::Delete && !was_draft {
             // Native action toasts have a hard-coded 450px natural width.
             // A custom title keeps the native toast lifecycle at content width.
             let content = gtk::Box::new(gtk::Orientation::Horizontal, 12);

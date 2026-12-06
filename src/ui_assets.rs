@@ -155,10 +155,24 @@ fn icon_mask(path: &str, px: i32) -> gtk::cairo::ImageSurface {
         let bytes = pixbuf.read_pixel_bytes();
         let stride = gtk::cairo::Format::A8.stride_for_width(px as u32).unwrap() as usize;
         let size = px as usize;
+        let width = (pixbuf.width().max(0) as usize).min(size);
+        let height = (pixbuf.height().max(0) as usize).min(size);
+        let channels = pixbuf.n_channels().max(0) as usize;
+        let rowstride = pixbuf.rowstride().max(0) as usize;
+        let ox = (size - width) / 2;
+        let oy = (size - height) / 2;
         let mut alpha = vec![0u8; stride * size];
-        for y in 0..size {
-            for x in 0..size {
-                alpha[y * stride + x] = bytes[y * pixbuf.rowstride() as usize + x * 4 + 3];
+        for y in 0..height {
+            for x in 0..width {
+                let value = if channels >= 4 {
+                    bytes
+                        .get(y * rowstride + x * channels + 3)
+                        .copied()
+                        .unwrap_or(0)
+                } else {
+                    255
+                };
+                alpha[(oy + y) * stride + (ox + x)] = value;
             }
         }
         let mask = gtk::cairo::ImageSurface::create_for_data(

@@ -110,7 +110,11 @@ impl NoteControls {
             normal.append(button);
         }
         normal.append(&checklist);
-        normal.append(&pin);
+        if surface != Surface::Detached {
+            normal.append(&pin);
+        } else {
+            pin.set_visible(false);
+        }
         if let Some(popout) = &popout {
             normal.append(popout);
         }
@@ -347,8 +351,11 @@ impl NoteControls {
         if left {
             self.normal
                 .reorder_child_after(&self.more, None::<&gtk::Widget>);
-        } else {
+        } else if self.pin.parent().is_some() {
             self.normal.reorder_child_after(&self.more, Some(&self.pin));
+        } else {
+            self.normal
+                .reorder_child_after(&self.more, Some(&self.checklist));
         }
         self.more_popover
             .set_position(if self.surface == Surface::Detached {
@@ -427,6 +434,7 @@ impl NoteControls {
             None::<(gtk::TextBuffer, gtk::glib::SignalHandlerId)>,
         ));
         let button = self.checklist.downgrade();
+        let cleanup = previous.clone();
         let bind = move |body: &gtk::TextView| {
             if let Some((buffer, id)) = previous.borrow_mut().take() {
                 buffer.disconnect(id);
@@ -443,6 +451,11 @@ impl NoteControls {
         };
         bind(body);
         body.connect_buffer_notify(move |body| bind(body));
+        body.connect_destroy(move |_| {
+            if let Some((buffer, id)) = cleanup.borrow_mut().take() {
+                buffer.disconnect(id);
+            }
+        });
         self.sync_checklist(body);
     }
     pub fn set_editable(&self, editable: bool) {

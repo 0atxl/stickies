@@ -281,10 +281,10 @@ fn transition(state: EdgeState, event: EdgeEvent, policy: Policy) -> (EdgeState,
         },
     };
     match event {
-        Event::FocusWindow if !policy.window_active || state == State::Reposition => {
+        Event::FocusWindow if !policy.window_active && effects.window_visible => {
             effects.window_keyboard = KeyboardMode::Exclusive
         }
-        Event::FocusStrip if !policy.strip_active => {
+        Event::FocusStrip if !policy.strip_active && effects.strip_visible => {
             effects.strip_keyboard = KeyboardMode::Exclusive
         }
         Event::WindowFocused => effects.window_keyboard = KeyboardMode::OnDemand,
@@ -524,6 +524,8 @@ impl Strip {
             .child(&search_panel)
             .build();
         search_popover.add_css_class("edge-search-popover");
+        #[cfg(target_os = "windows")]
+        crate::edge_surface::bind_note_popover(&search_popover);
         root.add_overlay(&search_popover);
         stack
             .bind_property("opacity", &search_popover, "opacity")
@@ -1412,8 +1414,8 @@ impl Ui {
                     && window.surface().is_some_and(|surface| {
                         // Oversized minimum layouts are allowed, but the native parent
                         // must agree with its widget allocation before a popup is mapped.
-                        root.width() >= width
-                            && root.height() >= height
+                        root.width() >= width.saturating_sub(2)
+                            && root.height() >= height.saturating_sub(2)
                             && surface.width() == root.width()
                             && surface.height() == root.height()
                     }))
@@ -1576,12 +1578,17 @@ impl Ui {
                     {
                         return;
                     }
-                    if let Some(ui) = weak.upgrade()
-                        && ui.config.borrow().edge_hover_enabled
-                        && ui.edge.toast_note.get().is_none()
-                    {
+                    if let Some(ui) = weak.upgrade() {
                         ui.edge.pointer_inside_edge.set(true);
-                        ui.schedule_reveal();
+                        if ui.edge.hide_armed.get() || ui.edge.deferred_hide.get().is_some() {
+                            ui.edge.cancel_timers();
+                            ui.edge.deferred_hide.set(None);
+                        }
+                        if ui.config.borrow().edge_hover_enabled
+                            && ui.edge.toast_note.get().is_none()
+                        {
+                            ui.schedule_reveal();
+                        }
                     }
                 });
             }
@@ -1595,7 +1602,10 @@ impl Ui {
                         return;
                     }
                     if let Some(ui) = weak.upgrade() {
-                        ui.schedule_hide();
+                        ui.edge.pointer_inside_edge.set(false);
+                        if ui.config.borrow().edge_hover_enabled {
+                            ui.schedule_hide();
+                        }
                     }
                 });
             }
@@ -1664,7 +1674,9 @@ impl Ui {
             drag.connect_drag_begin(move |gesture, _, _| {
                 initial.set(None);
                 if let Some(ui) = weak.upgrade() {
-                    if !ui.edge.state().is_repositioning() && ui.edge.state().is_revealed() {
+                    if !ui.edge.state().is_repositioning()
+                        && (ui.edge.state().is_revealed() || ui.edge.toast_note.get().is_some())
+                    {
                         gesture.set_state(gtk::EventSequenceState::Denied);
                         return;
                     }
@@ -1701,11 +1713,14 @@ impl Ui {
                 {
                     if ui.edge.state().is_repositioning() {
                         ui.preview_reposition(start, x, y);
-                    } else if ui.edge.state().docked_id().is_none() {
+                    } else if ui.edge.state().docked_id().is_none() && x.hypot(y) >= 3.0 {
                         let mut config = ui.config.borrow().clone();
-                        config.marker_offset = ui.dragged_offset(start, x, y);
-                        if let Err(error) = ui.change_settings(config) {
-                            ui.error(&format!("Could not save position: {error}"));
+                        let next = ui.dragged_offset(start, x, y);
+                        if (next - config.marker_offset).abs() > f64::EPSILON {
+                            config.marker_offset = next;
+                            if let Err(error) = ui.change_settings(config) {
+                                ui.error(&format!("Could not save position: {error}"));
+                            }
                         }
                     }
                 }
@@ -1780,8 +1795,9 @@ impl Ui {
                     let last_size = Cell::new((surface.width(), surface.height()));
                     let weak = weak.clone();
                     let handler = surface.connect_layout(move |_, width, height| {
-                        if last_size.replace((width, height)) != (width, height)
-                            && let Some(ui) = weak.upgrade()
+                        let changed = last_size.replace((width, height)) != (width, height);
+                        if let Some(ui) = weak.upgrade()
+                            && (changed || ui.edge.remapping.get())
                         {
                             ui.queue_edge_layout();
                         }
@@ -1947,7 +1963,7 @@ impl Ui {
                     let title = if config.tab_layout == config::TabLayout::Classic {
                         title.to_owned()
                     } else {
-                        note.title.to_uppercase()
+                        title.to_uppercase()
                     };
                     let layout = self.edge.tabs.create_pango_layout(Some(&title));
                     layout.set_font_description(Some(&font_desc));
@@ -2711,7 +2727,7 @@ impl Ui {
         {
             return;
         }
-        let config = self.config.borrow();
+        let config = self.config.borrow().clone();
         self.apply_edge_classes(&config);
         let effects = self.edge.effects(&config, self.dnd.get());
         let (screen_width, screen_height) = self.note_limits();
@@ -2810,7 +2826,7 @@ impl Ui {
                 (mx, my, mw, mh)
             },
         );
-        let docked = self.edge.docked.borrow();
+        let docked = self.edge.docked.borrow().clone();
         // Use the same tab sizes and spacing as refresh_tabs. Newly rebuilt tabs
         // may not have allocated positions yet. Overflow keeps its Search origin.
         if let Some(id) = self.edge.state().docked_id()
@@ -2940,8 +2956,6 @@ impl Ui {
             self.edge.toast_bounds.set((x, y, width, height));
         }
         self.edge.apply(effects);
-        drop(docked);
-        drop(config);
         self.edge.pointer.queue_draw();
         self.edge.root.queue_draw();
         self.set_input();
@@ -3550,6 +3564,24 @@ mod tests {
             },
         );
         assert_eq!(effects.window_keyboard, KeyboardMode::OnDemand);
+        let (_, effects) = transition(
+            EdgeState::Reposition,
+            EdgeEvent::FocusWindow,
+            Policy {
+                window_active: true,
+                ..policy()
+            },
+        );
+        assert_eq!(effects.window_keyboard, KeyboardMode::OnDemand);
+        let (_, effects) = transition(
+            EdgeState::Tabs,
+            EdgeEvent::FocusStrip,
+            Policy {
+                transient_visible: false,
+                ..policy()
+            },
+        );
+        assert_eq!(effects.strip_keyboard, KeyboardMode::OnDemand);
     }
     #[test]
     #[ignore = "requires Wayland and disposable XDG_DATA_HOME/XDG_CONFIG_HOME directories"]

@@ -921,10 +921,12 @@ fn build(application: &gtk::Application, startup_error_pending: &Rc<Cell<bool>>)
             })
             .collect::<Vec<_>>(),
     );
-    // Keep the coordinator alive for the application lifetime, without widget cycles.
-    let shutdown_ui = ui.clone();
+    // Keep the coordinator alive for the application lifetime, breaking the cycle on shutdown.
+    let shutdown_ui = RefCell::new(Some(ui.clone()));
     application.connect_shutdown(move |_| {
-        let ui = &shutdown_ui;
+        let Some(ui) = shutdown_ui.borrow_mut().take() else {
+            return;
+        };
         ui.edge.disconnect_monitors();
         ui.flush_sessions_on_shutdown();
         #[cfg(target_os = "linux")]
@@ -938,11 +940,18 @@ fn build(application: &gtk::Application, startup_error_pending: &Rc<Cell<bool>>)
         if let Some(manager) = manager {
             manager.close_editor();
         }
-        if let Some(editor) = ui.edge.docked.borrow().as_ref() {
+        let docked = ui.edge.docked.borrow().clone();
+        if let Some(editor) = docked {
             editor.stop();
         }
-        for note in ui.separate.borrow().values() {
-            note.editor.stop();
+        let separate: Vec<_> = ui
+            .separate
+            .borrow()
+            .values()
+            .map(|note| note.editor.clone())
+            .collect();
+        for editor in separate {
+            editor.stop();
         }
     });
     ui.update_visibility();

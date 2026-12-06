@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-export CARGO_HOME="/home/builder/.cargo"
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
 export SOURCE_DATE_EPOCH
 build_dir="$PWD/target/ci-arch"

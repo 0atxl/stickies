@@ -402,13 +402,14 @@ impl NoteSession {
                 continue;
             };
             let anchor = start.child_anchor().unwrap();
-            for view in self
+            let views: Vec<_> = self
                 .views
                 .borrow()
                 .iter()
                 .filter_map(|v| v.upgrade())
                 .filter(|v| v.buffer() == self.body)
-            {
+                .collect();
+            for view in views {
                 let existing = anchor.widgets().into_iter().find(|w| {
                     w.ancestor(gtk::TextView::static_type()).as_ref() == Some(view.upcast_ref())
                 });
@@ -552,15 +553,15 @@ impl NoteSession {
     }
 
     pub fn flush(&self) -> bool {
-        if self.formatting_error.is_some() {
-            return false;
-        }
         self.record_edit();
         if let Some(source) = self.save_source.borrow_mut().take() {
             source.remove();
         }
         if !self.dirty.get() {
             return true;
+        }
+        if self.formatting_error.is_some() {
+            return false;
         }
         let (start, end) = self.body.bounds();
         let note = Note {

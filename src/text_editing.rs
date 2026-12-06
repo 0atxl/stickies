@@ -211,7 +211,8 @@ pub fn bind_history(view: &gtk::TextView, session: impl Fn() -> Option<Rc<NoteSe
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak_view = view.downgrade();
     keys.connect_key_pressed(move |_, key, _, modifiers| {
-        if !modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
+        let lower = key.to_lower();
+        if !shortcut_modifiers_ok(modifiers, lower == gtk::gdk::Key::z)
             || !weak_view.upgrade().is_some_and(|view| view.is_editable())
         {
             return gtk::glib::Propagation::Proceed;
@@ -219,10 +220,10 @@ pub fn bind_history(view: &gtk::TextView, session: impl Fn() -> Option<Rc<NoteSe
         let Some(session) = session() else {
             return gtk::glib::Propagation::Proceed;
         };
-        if key.to_lower() == gtk::gdk::Key::a {
+        if lower == gtk::gdk::Key::a {
             session.break_typing();
         }
-        match key.to_lower() {
+        match lower {
             gtk::gdk::Key::z => {
                 session.undo(modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK))
             }
@@ -235,6 +236,15 @@ pub fn bind_history(view: &gtk::TextView, session: impl Fn() -> Option<Rc<NoteSe
         gtk::glib::Propagation::Stop
     });
     view.add_controller(keys);
+}
+
+fn shortcut_modifiers_ok(modifiers: gtk::gdk::ModifierType, allow_shift: bool) -> bool {
+    let disallowed = gtk::gdk::ModifierType::ALT_MASK
+        | gtk::gdk::ModifierType::SUPER_MASK
+        | gtk::gdk::ModifierType::META_MASK;
+    modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
+        && !modifiers.intersects(disallowed)
+        && (allow_shift || !modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK))
 }
 
 type SessionGetter = Rc<dyn Fn() -> Option<Rc<NoteSession>>>;
@@ -561,7 +571,8 @@ pub fn bind_title_history(
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak_view = view.downgrade();
     keys.connect_key_pressed(move |_, key, _, modifiers| {
-        if !modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
+        let lower = key.to_lower();
+        if !shortcut_modifiers_ok(modifiers, lower == gtk::gdk::Key::z)
             || !weak_view.upgrade().is_some_and(|view| view.is_editable())
         {
             return gtk::glib::Propagation::Proceed;
@@ -569,7 +580,7 @@ pub fn bind_title_history(
         let Some(session) = session() else {
             return gtk::glib::Propagation::Proceed;
         };
-        match key.to_lower() {
+        match lower {
             gtk::gdk::Key::z => {
                 session.undo(modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK))
             }
@@ -705,6 +716,7 @@ impl SelectionTools {
         let handler = Rc::new(std::cell::RefCell::new(
             None::<(gtk::TextBuffer, Vec<gtk::glib::SignalHandlerId>)>,
         ));
+        let cleanup = handler.clone();
         let bind = {
             let update = update.clone();
             move |view: &gtk::TextView| {
@@ -735,6 +747,13 @@ impl SelectionTools {
         };
         bind(view);
         view.connect_buffer_notify(move |view| bind(view));
+        view.connect_destroy(move |_| {
+            if let Some((buffer, ids)) = cleanup.borrow_mut().take() {
+                for id in ids {
+                    buffer.disconnect(id);
+                }
+            }
+        });
         let refresh = update.clone();
         view.connect_editable_notify(move |_| refresh());
         Self {
@@ -865,5 +884,31 @@ mod tests {
         drop(session);
         drop(storage);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn shortcut_modifiers_reject_altgr_super_and_unexpected_shift() {
+        use gtk::gdk::ModifierType;
+        assert!(shortcut_modifiers_ok(ModifierType::CONTROL_MASK, false));
+        assert!(shortcut_modifiers_ok(
+            ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK,
+            true
+        ));
+        assert!(!shortcut_modifiers_ok(
+            ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK,
+            false
+        ));
+        assert!(!shortcut_modifiers_ok(
+            ModifierType::CONTROL_MASK | ModifierType::ALT_MASK,
+            true
+        ));
+        assert!(!shortcut_modifiers_ok(
+            ModifierType::CONTROL_MASK | ModifierType::SUPER_MASK,
+            false
+        ));
+        assert!(!shortcut_modifiers_ok(
+            ModifierType::CONTROL_MASK | ModifierType::META_MASK,
+            false
+        ));
     }
 }

@@ -18,9 +18,9 @@ use windows_sys::Win32::{
             AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
             DestroyIcon, DestroyMenu, DestroyWindow, GWLP_USERDATA, GetCursorPos,
             GetWindowLongPtrW, HICON, ICONINFO, IDI_APPLICATION, LoadIconW, MF_SEPARATOR,
-            MF_STRING, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
+            MF_STRING, PostMessageW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
             SetWindowLongPtrW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-            TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+            TrackPopupMenu, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
         },
     },
 };
@@ -35,7 +35,7 @@ const CMD_ALL_NOTES: usize = 4;
 const CMD_QUIT: usize = 5;
 
 thread_local! {
-    static APP_HANDLE: RefCell<Option<gtk::Application>> = const { RefCell::new(None) };
+    static APP_HANDLE: RefCell<Option<glib::WeakRef<gtk::Application>>> = const { RefCell::new(None) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -84,9 +84,11 @@ fn load_app_icon() -> (HICON, bool) {
                 bgra[dst + 3] = if n_channels >= 4 { raw[src + 3] } else { 255 };
             }
         }
+        let mask_stride = ((w as usize + 15) / 16) * 2;
+        let mask_bits = vec![0u8; mask_stride * h as usize];
         unsafe {
             let color_bmp = CreateBitmap(w, h, 1, 32, bgra.as_ptr() as *const _);
-            let mask_bmp = CreateBitmap(w, h, 1, 1, null_mut());
+            let mask_bmp = CreateBitmap(w, h, 1, 1, mask_bits.as_ptr() as *const _);
             let icon = if !color_bmp.is_null() && !mask_bmp.is_null() {
                 let info = ICONINFO {
                     fIcon: 1,
@@ -132,11 +134,10 @@ unsafe extern "system" fn tray_wnd_proc(
         let event = (lparam as u32) & 0xFFFF;
         if event == WM_LBUTTONUP {
             glib::idle_add_local_once(|| {
-                APP_HANDLE.with(|cell| {
-                    if let Some(app) = cell.borrow().as_ref() {
-                        app.activate_action("toggle-strip", None);
-                    }
-                });
+                let app = APP_HANDLE.with(|cell| cell.borrow().as_ref().and_then(|w| w.upgrade()));
+                if let Some(app) = app {
+                    app.activate_action("toggle-strip", None);
+                }
             });
             return 0;
         } else if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
@@ -168,23 +169,24 @@ unsafe extern "system" fn tray_wnd_proc(
                         hwnd,
                         null_mut(),
                     ) as usize;
+                    let _ = PostMessageW(hwnd, WM_NULL, 0, 0);
                     DestroyMenu(menu);
 
                     if cmd != 0 {
                         glib::idle_add_local_once(move || {
-                            APP_HANDLE.with(|cell| {
-                                let Some(app) = cell.borrow().clone() else {
-                                    return;
-                                };
-                                match cmd {
-                                    CMD_NEW_NOTE => app.activate_action("new-note", None),
-                                    CMD_TOGGLE_STRIP => app.activate_action("toggle-strip", None),
-                                    CMD_SEARCH => app.activate_action("search", None),
-                                    CMD_ALL_NOTES => app.activate_action("show-all-notes", None),
-                                    CMD_QUIT => app.activate_action("quit", None),
-                                    _ => (),
-                                }
-                            });
+                            let app = APP_HANDLE
+                                .with(|cell| cell.borrow().as_ref().and_then(|w| w.upgrade()));
+                            let Some(app) = app else {
+                                return;
+                            };
+                            match cmd {
+                                CMD_NEW_NOTE => app.activate_action("new-note", None),
+                                CMD_TOGGLE_STRIP => app.activate_action("toggle-strip", None),
+                                CMD_SEARCH => app.activate_action("search", None),
+                                CMD_ALL_NOTES => app.activate_action("show-all-notes", None),
+                                CMD_QUIT => app.activate_action("quit", None),
+                                _ => (),
+                            }
                         });
                     }
                 }
@@ -203,9 +205,6 @@ pub struct TrayIcon {
 
 impl TrayIcon {
     pub fn new(application: &gtk::Application) -> Option<Self> {
-        APP_HANDLE.with(|cell| {
-            cell.replace(Some(application.clone()));
-        });
         unsafe {
             let message = RegisterWindowMessageW(wide_null("TaskbarCreated").as_ptr());
             if message == 0 {
@@ -248,6 +247,9 @@ impl TrayIcon {
                 DestroyWindow(hwnd);
                 return None;
             }
+            APP_HANDLE.with(|cell| {
+                cell.replace(Some(application.downgrade()));
+            });
             Some(Self {
                 hwnd,
                 hicon,

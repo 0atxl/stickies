@@ -565,7 +565,7 @@ impl Editor {
         crate::note_session::style_checklists(&self.body.buffer(), &self.resolved.borrow());
         self.color.set(self.session.color());
         self.background.queue_draw();
-        let config = self.resolved.borrow();
+        let config = self.resolved.borrow().clone();
         self.controls.position_more(config.edge);
         self.body.set_pixels_above_lines(1);
         self.body.set_pixels_below_lines(3);
@@ -696,19 +696,7 @@ pub fn toggle_line(body: &gtk::TextView, prefix: &str) {
         buffer.end_user_action();
         return;
     }
-    let replacement = if prefix == "- [ ] " && text.starts_with("- [ ] ") {
-        text.replacen("- [ ] ", "- [x] ", 1)
-    } else if prefix == "- [ ] " && text.starts_with("- [x] ") {
-        text.replacen("- [x] ", "- [ ] ", 1)
-    } else if prefix == "1. " {
-        text.split_once(". ")
-            .filter(|(number, _)| number.parse::<u32>().is_ok())
-            .map_or_else(|| format!("{prefix}{text}"), |(_, rest)| rest.to_owned())
-    } else if let Some(rest) = text.strip_prefix(prefix) {
-        rest.to_owned()
-    } else {
-        format!("{prefix}{text}")
-    };
+    let replacement = toggle_line_replacement(&text, prefix);
     // Change only the prefix so inline formatting on the item's text survives.
     let old_chars: Vec<char> = text.chars().collect();
     let new_chars: Vec<char> = replacement.chars().collect();
@@ -731,6 +719,27 @@ pub fn toggle_line(body: &gtk::TextView, prefix: &str) {
     buffer.insert(&mut start, &prefix);
     buffer.end_user_action();
 }
+fn toggle_line_replacement(text: &str, prefix: &str) -> String {
+    if prefix == "- [ ] " && text.starts_with("- [ ] ") {
+        text.replacen("- [ ] ", "- [x] ", 1)
+    } else if prefix == "- [ ] " && text.starts_with("- [x] ") {
+        text.replacen("- [x] ", "- [ ] ", 1)
+    } else if let Some(rest) = text
+        .strip_prefix("- [ ] ")
+        .or_else(|| text.strip_prefix("- [x] "))
+    {
+        format!("{prefix}{rest}")
+    } else if prefix == "1. " {
+        text.split_once(". ")
+            .filter(|(number, _)| number.parse::<u32>().is_ok())
+            .map_or_else(|| format!("{prefix}{text}"), |(_, rest)| rest.to_owned())
+    } else if let Some(rest) = text.strip_prefix(prefix) {
+        rest.to_owned()
+    } else {
+        format!("{prefix}{text}")
+    }
+}
+
 pub fn continue_list(body: &gtk::TextView) -> bool {
     let buffer = body.buffer();
     if buffer.has_selection() {
@@ -800,6 +809,22 @@ mod tests {
                 text
             );
         }
+    }
+
+    #[test]
+    fn bullet_and_numbered_toggles_replace_checklist_prefixes() {
+        use super::toggle_line_replacement;
+        assert_eq!(
+            toggle_line_replacement("- [ ] Buy milk", "- "),
+            "- Buy milk"
+        );
+        assert_eq!(
+            toggle_line_replacement("- [x] Buy milk", "1. "),
+            "1. Buy milk"
+        );
+        assert_eq!(toggle_line_replacement("- [ ] ", "- "), "- ");
+        assert_eq!(toggle_line_replacement("- Buy milk", "- "), "Buy milk");
+        assert_eq!(toggle_line_replacement("3. Buy milk", "1. "), "Buy milk");
     }
 
     #[test]

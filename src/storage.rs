@@ -160,7 +160,7 @@ impl Storage {
 
     pub fn is_draft(&self, id: NoteId) -> Result<bool, StorageError> {
         Ok(self.connection.query_row(
-            "SELECT created_at = ?2 FROM notes WHERE id = ?1",
+            "SELECT created_at = ?2 FROM notes WHERE id = ?1 AND deleted_at IS NULL",
             params![note_id_to_i64(id)?, DRAFT_CREATED_AT],
             |row| row.get(0),
         )?)
@@ -1310,5 +1310,14 @@ mod tests {
                 .expect("deck should load pinned note")[0]
                 .pinned
         );
+    }
+
+    #[test]
+    fn deleted_draft_is_not_reported_as_live_draft() {
+        let storage = Storage::open(Path::new(":memory:")).unwrap();
+        let draft = storage.create_draft(NoteColor::Yellow).unwrap();
+        assert!(storage.is_draft(draft.id).unwrap());
+        storage.delete_note(draft.id).unwrap();
+        assert!(storage.is_draft(draft.id).is_err());
     }
 }
