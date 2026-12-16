@@ -8,11 +8,20 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params};
 
 use crate::app::{Note, NoteColor, NoteId};
+use crate::text_editing::{Mark, Span};
 
 const SCHEMA_VERSION: i64 = 4;
 // An unpublished note has no creation date yet. Normal notes, including old
 // blanks, retain their positive timestamp. Promotion writes a real date atomically.
 const DRAFT_CREATED_AT: i64 = -1;
+// The trigger from migrations/004_annotations.sql, applied on its own to a
+// database that already has the annotations column.
+const CLEAR_STALE_ANNOTATIONS: &str =
+    "CREATE TRIGGER clear_stale_annotations AFTER UPDATE OF body ON notes
+WHEN NEW.body <> OLD.body AND NEW.annotations <> '[]'
+BEGIN
+    UPDATE notes SET annotations = '[]' WHERE id = NEW.id;
+END;";
 
 #[derive(Debug)]
 pub enum StorageError {
@@ -68,6 +77,16 @@ pub struct Storage {
     connection: Connection,
 }
 
+fn split_formatting(spans: &[Span]) -> Result<(String, String), StorageError> {
+    let (annotations, formatting): (Vec<_>, Vec<_>) = spans
+        .iter()
+        .partition(|span| matches!(span.mark, Mark::Highlight | Mark::Circle));
+    let encode = |marks: Vec<&Span>| {
+        serde_json::to_string(&marks).map_err(|e| StorageError::InvalidStyle(e.to_string()))
+    };
+    Ok((encode(formatting)?, encode(annotations)?))
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum NoteCollection {
     All,
@@ -87,6 +106,22 @@ impl Storage {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
+        #[cfg(unix)]
+        if path != Path::new(":memory:") {
+            // Create the file ourselves so a default umask cannot leave note
+            // contents readable by other users.
+            use std::os::unix::fs::OpenOptionsExt;
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+            {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
 
         let connection = Connection::open(path)?;
         connection.create_scalar_function(
@@ -100,16 +135,24 @@ impl Storage {
         )?;
         let mut storage = Self { connection };
         storage.migrate()?;
-        let transaction = storage.connection.unchecked_transaction()?;
-        transaction.execute(
-            "DELETE FROM note_styles WHERE note_id IN (SELECT id FROM notes WHERE created_at = ?1)",
+        // A clean database needs no cleanup, so do not take a write lock for it.
+        let has_drafts: bool = storage.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM notes WHERE created_at = ?1)",
             [DRAFT_CREATED_AT],
+            |row| row.get(0),
         )?;
-        transaction.execute(
-            "DELETE FROM notes WHERE created_at = ?1",
-            [DRAFT_CREATED_AT],
-        )?;
-        transaction.commit()?;
+        if has_drafts {
+            let transaction = storage.connection.unchecked_transaction()?;
+            transaction.execute(
+                "DELETE FROM note_styles WHERE note_id IN (SELECT id FROM notes WHERE created_at = ?1)",
+                [DRAFT_CREATED_AT],
+            )?;
+            transaction.execute(
+                "DELETE FROM notes WHERE created_at = ?1",
+                [DRAFT_CREATED_AT],
+            )?;
+            transaction.commit()?;
+        }
         Ok(storage)
     }
 
@@ -127,15 +170,17 @@ impl Storage {
     }
 
     pub fn create_new_note(&self, title: &str) -> Result<Note, StorageError> {
-        let previous: Option<String> = self
-            .connection
-            .query_row(
-                "SELECT color FROM notes ORDER BY id DESC LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let previous = previous.as_deref().map(parse_color).transpose()?;
+        let previous = {
+            let mut statement = self
+                .connection
+                .prepare("SELECT color FROM notes WHERE deleted_at IS NULL ORDER BY id DESC")?;
+            // Skip colors this build cannot read, such as rows written by a newer
+            // or foreign client, instead of failing every new note.
+            statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .filter_map(|color| color.ok().and_then(|color| parse_color(&color).ok()))
+                .next()
+        };
         let choices = NoteColor::ALL.len() - usize::from(previous.is_some());
         let index = gtk::glib::random_int_range(0, choices as i32) as usize;
         let color = NoteColor::ALL
@@ -195,36 +240,44 @@ impl Storage {
         self.update_formatted_note(note, &self.load_formatting(note.id)?)
     }
 
-    pub fn load_formatting(
-        &self,
-        id: NoteId,
-    ) -> Result<Vec<crate::text_editing::Span>, StorageError> {
-        let text: String = self.connection.query_row(
-            "SELECT formatting FROM notes WHERE id = ?1",
+    pub fn load_formatting(&self, id: NoteId) -> Result<Vec<Span>, StorageError> {
+        let (text, annotations): (String, String) = self.connection.query_row(
+            "SELECT formatting, annotations FROM notes WHERE id = ?1",
             [note_id_to_i64(id)?],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        serde_json::from_str(&text).map_err(|e| StorageError::InvalidStyle(e.to_string()))
+        let decode = |text: &str| {
+            serde_json::from_str::<Vec<Span>>(text)
+                .map_err(|e| StorageError::InvalidStyle(e.to_string()))
+        };
+        let mut marks = decode(&text)?;
+        marks.extend(decode(&annotations)?);
+        Ok(marks)
     }
 
-    pub fn update_formatted_note(
-        &self,
-        note: &Note,
-        spans: &[crate::text_editing::Span],
-    ) -> Result<(), StorageError> {
-        let formatting =
-            serde_json::to_string(spans).map_err(|e| StorageError::InvalidStyle(e.to_string()))?;
+    pub fn update_formatted_note(&self, note: &Note, spans: &[Span]) -> Result<(), StorageError> {
+        let (formatting, annotations) = split_formatting(spans)?;
+        let id = note_id_to_i64(note.id)?;
         let written = !note.title.trim().is_empty() || !note.body.trim().is_empty();
-        let updated = self.connection.execute("UPDATE notes SET title = ?1, body = ?2, color = ?3, formatting = ?4, updated_at = ?5,
+        let transaction = self.connection.unchecked_transaction()?;
+        let updated = transaction.execute("UPDATE notes SET title = ?1, body = ?2, color = ?3, formatting = ?4, annotations = '[]', updated_at = ?5,
             sort_order = CASE WHEN created_at = ?7 AND ?8 THEN (SELECT COALESCE(MIN(sort_order), 1) - 1 FROM notes WHERE created_at != ?7) ELSE sort_order END,
             created_at = CASE WHEN created_at = ?7 AND ?8 THEN ?5 ELSE created_at END
             WHERE id = ?6 AND archived_at IS NULL AND deleted_at IS NULL",
-            params![note.title, note.body, color_name(note.color), formatting, unix_timestamp_millis(), note_id_to_i64(note.id)?, DRAFT_CREATED_AT, written])?;
+            params![note.title, note.body, color_name(note.color), formatting, unix_timestamp_millis(), id, DRAFT_CREATED_AT, written])?;
         if updated == 0 {
-            Err(StorageError::MissingNote(note.id))
-        } else {
-            Ok(())
+            return Err(StorageError::MissingNote(note.id));
         }
+        if annotations != "[]"
+            && transaction.execute(
+                "UPDATE notes SET annotations = ?1 WHERE id = ?2",
+                params![annotations, id],
+            )? != 1
+        {
+            return Err(StorageError::MissingNote(note.id));
+        }
+        transaction.commit()?;
+        Ok(())
     }
 
     pub fn archive_note(&self, id: NoteId) -> Result<(), StorageError> {
@@ -449,12 +502,54 @@ impl Storage {
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             transaction.commit()?;
         }
+        // This extension is optional for older schema 4 clients. Keep their
+        // version gate intact and move marks saved by the December preview.
+        let has_annotations: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('notes') WHERE name = 'annotations')",
+            [],
+            |row| row.get(0),
+        )?;
+        // A preview build may have added the column without its trigger, so
+        // the two are checked separately.
+        let has_trigger: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'clear_stale_annotations')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_annotations {
+            let transaction = self.connection.transaction()?;
+            transaction.execute_batch(include_str!("../migrations/004_annotations.sql"))?;
+            let candidates = transaction
+                .prepare(
+                    "SELECT id, formatting FROM notes
+                     WHERE formatting LIKE '%highlight%' OR formatting LIKE '%circle%'",
+                )?
+                .query_map([], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, text) in candidates {
+                // Leave malformed data untouched for the existing note-level error path.
+                let Ok(spans) = serde_json::from_str::<Vec<Span>>(&text) else {
+                    continue;
+                };
+                let (formatting, annotations) = split_formatting(&spans)?;
+                transaction.execute(
+                    "UPDATE notes SET formatting = ?1, annotations = ?2 WHERE id = ?3",
+                    params![formatting, annotations, id],
+                )?;
+            }
+            transaction.commit()?;
+        } else if !has_trigger {
+            self.connection.execute_batch(CLEAR_STALE_ANNOTATIONS)?;
+        }
         Ok(())
     }
 
     fn mark_note_removed(&self, id: NoteId, delete: bool) -> Result<(), StorageError> {
+        // Deleting keeps the update time, so Undo keeps the note's recent place.
         let statement = if delete {
-            "UPDATE notes SET deleted_at = ?1, updated_at = ?1
+            "UPDATE notes SET deleted_at = ?1
              WHERE id = ?2 AND deleted_at IS NULL"
         } else {
             "UPDATE notes SET archived_at = ?1, updated_at = ?1
@@ -541,6 +636,68 @@ fn note_order(collection: NoteCollection, sort: NoteSort) -> &'static str {
 mod tests {
 
     use super::*;
+
+    #[test]
+    fn preview_marks_survive_upgrade_and_legacy_clients_can_edit() {
+        let connection = Connection::open_in_memory().unwrap();
+        for migration in [
+            include_str!("../migrations/001_initial.sql"),
+            include_str!("../migrations/002_note_style.sql"),
+            include_str!("../migrations/003_note_colors.sql"),
+            include_str!("../migrations/004_note_formatting.sql"),
+        ] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 4).unwrap();
+        let mut storage = Storage { connection };
+        let mut note = storage
+            .create_note("Title", "Hello", NoteColor::Blue)
+            .unwrap();
+        let id = note_id_to_i64(note.id).unwrap();
+        let spans = [Mark::Bold, Mark::Highlight, Mark::Circle].map(|mark| Span {
+            start: 0,
+            end: 5,
+            mark,
+        });
+        storage
+            .connection
+            .execute(
+                "UPDATE notes SET formatting = ?1 WHERE id = ?2",
+                params![serde_json::to_string(&spans).unwrap(), id],
+            )
+            .unwrap();
+        storage.migrate().unwrap();
+        storage.migrate().unwrap();
+        assert_eq!(storage.load_formatting(note.id).unwrap(), spans);
+        note.body.push('!');
+        storage.update_formatted_note(&note, &spans).unwrap();
+        let legacy: String = storage
+            .connection
+            .query_row("SELECT formatting FROM notes WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<Span>>(&legacy).unwrap(),
+            spans[..1]
+        );
+        storage
+            .connection
+            .execute(
+                "UPDATE notes SET title = 'Renamed', body = body WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        assert_eq!(storage.load_formatting(note.id).unwrap(), spans);
+        storage
+            .connection
+            .execute(
+                "UPDATE notes SET body = 'World', formatting = '[]' WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+        assert!(storage.load_formatting(note.id).unwrap().is_empty());
+    }
 
     #[test]
     fn schema_three_notes_survive_upgrade_and_four_five_slot_boundaries() {
@@ -1319,5 +1476,153 @@ mod tests {
         assert!(storage.is_draft(draft.id).unwrap());
         storage.delete_note(draft.id).unwrap();
         assert!(storage.is_draft(draft.id).is_err());
+    }
+
+    #[test]
+    fn undo_delete_keeps_the_update_time_and_recent_order() {
+        let storage = Storage::open(Path::new(":memory:")).unwrap();
+        let older = storage
+            .create_note("Older", "First", NoteColor::Blue)
+            .unwrap();
+        let newer = storage
+            .create_note("Newer", "Second", NoteColor::Yellow)
+            .unwrap();
+        storage
+            .connection
+            .execute_batch(&format!(
+                "UPDATE notes SET updated_at = 100 WHERE id = {};
+                 UPDATE notes SET updated_at = 200 WHERE id = {};",
+                older.id.value(),
+                newer.id.value()
+            ))
+            .unwrap();
+        storage.delete_note(older.id).unwrap();
+        storage.undo_delete(older.id).unwrap();
+        assert_eq!(storage.note_dates(older.id).unwrap().1, 100);
+        assert_eq!(
+            storage
+                .load_deck_notes(4, NoteSort::Recent)
+                .unwrap()
+                .iter()
+                .map(|note| note.id)
+                .collect::<Vec<_>>(),
+            [newer.id, older.id]
+        );
+    }
+
+    #[test]
+    fn a_missing_annotations_trigger_is_recreated_and_still_clears_marks() {
+        let connection = Connection::open_in_memory().unwrap();
+        for migration in [
+            include_str!("../migrations/001_initial.sql"),
+            include_str!("../migrations/002_note_style.sql"),
+            include_str!("../migrations/003_note_colors.sql"),
+            include_str!("../migrations/004_note_formatting.sql"),
+        ] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 4).unwrap();
+        let mut storage = Storage { connection };
+        storage.migrate().unwrap();
+        storage
+            .connection
+            .execute_batch("DROP TRIGGER clear_stale_annotations")
+            .unwrap();
+        storage.migrate().unwrap();
+        let note = storage
+            .create_note("Trigger", "Body", NoteColor::Blue)
+            .unwrap();
+        storage
+            .connection
+            .execute(
+                "UPDATE notes SET annotations = 'kept' WHERE id = ?1",
+                [note.id.value() as i64],
+            )
+            .unwrap();
+        // An older client edits the body without touching the annotations.
+        storage
+            .connection
+            .execute(
+                "UPDATE notes SET body = 'Edited' WHERE id = ?1",
+                [note.id.value() as i64],
+            )
+            .unwrap();
+        let annotations: String = storage
+            .connection
+            .query_row(
+                "SELECT annotations FROM notes WHERE id = ?1",
+                [note.id.value() as i64],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(annotations, "[]");
+    }
+
+    #[test]
+    fn a_clean_database_opens_while_another_connection_holds_a_write_lock() {
+        let path = std::env::temp_dir().join(format!(
+            "stickies-clean-open-{}-{}.db",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        {
+            let storage = Storage::open(&path).unwrap();
+            storage
+                .create_note("Saved", "Nothing to clean up", NoteColor::Green)
+                .unwrap();
+        }
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let storage = Storage::open(&path).expect("a clean database needs no write");
+        assert_eq!(
+            storage.load_deck_notes(4, NoteSort::Recent).unwrap().len(),
+            1
+        );
+        drop(storage);
+        drop(other);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_database_file_is_private_and_existing_modes_are_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!(
+            "stickies-private-{}-{}.db",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        Storage::open(&path).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        Storage::open(&path).unwrap();
+        assert_eq!(mode(&path), 0o644);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_color_on_the_newest_row_does_not_block_new_notes() {
+        let storage = Storage::open(Path::new(":memory:")).unwrap();
+        let previous = storage
+            .create_note("Previous", "", NoteColor::Black)
+            .unwrap();
+        // Foreign data can carry a color outside the palette constraint.
+        storage
+            .connection
+            .execute_batch(
+                "PRAGMA ignore_check_constraints = ON;
+                 INSERT INTO notes (title, body, color, sort_order, created_at, updated_at)
+                 VALUES ('Foreign', '', 'chartreuse', 0, 1, 1);",
+            )
+            .unwrap();
+        let note = storage.create_new_note("").unwrap();
+        assert_ne!(note.color, previous.color);
     }
 }

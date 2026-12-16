@@ -16,13 +16,15 @@ The edge implementation requires Wayland with `zwlr_layer_shell_v1` version 4 or
 
 ## Status
 
-The owner accepts the current UI/UX. UI design is complete; work now focuses on reliability, Wayland compatibility and finishing the app. Recorded scoped checks passed editing/saving, history, representative input, timeout, catchable shutdown and Search. The owner confirmed resolution recovery and accepted fixed-size Search without no-match jitter. These results do not establish broad compositor compatibility; remaining gaps are tracked in the verification record below.
+This branch adds Windows capture exclusion for popped-out notes, Notebook styling and editing fixes since v0.10.3. The published binaries and verification record cover v0.10.3 only.
 
-All Notes and individual notes share live editing, per-note fonts/canvas/color, plain-text lists, separate formatting metadata and title/body undo history. Paper, Playful and Minimal Light/Dark are implemented. The fixed footer changes to B/I/U/S during editable body selection; there is no Find in note or hover preview. Fonts are Virgil, Inter, JetBrains Mono and Kalam. Existing font/canvas preferences migrate into note styles to preserve saved appearance.
+All Notes and individual notes share live editing, per-note appearance, lists and undo history. Choose Paper, Playful, Minimal or Notebook. Selecting body text replaces the normal footer with Bold, Italic, Underline, Strike, Highlight and Circle.
 
 Notes save after 750 ms of quiet time. Failed saves retain the editor. Only docked notes time out, with Off/1/2/5-minute choices and an Always open override; All Notes pin controls ordering. Blank new drafts stay out of lists/search until their first successful nonblank save. Existing blank notes remain. New All Notes windows start on Active without a selected note. Archive/restore, soft deletion with Undo and plain Copy text remain available.
 
-The strip supports all four edges, four/five visible notes, Classic/Stacked tabs and Pills/Bar markers. Current design, dimensions, menus and motion are described in the local specification. They are settled, not an invitation to add controls or redesign them.
+Fresh installs use Playful with clean edges and Kalam handwriting. Hover over the colored dots to reveal up to four stacked tabs. Open a note to see it joined to its tab. The strip works on all four edges.
+
+Use Color for eight pastels and the three dots for the full palette. The font menu previews each family. The reset arrow follows the theme font. Check a task to cross it out with a pen stroke. Reduce motion makes the mark appear immediately.
 
 The single strip retains its selected monitor while available. Both layer windows use that monitor's logical coordinates; removal selects the first valid remaining GDK monitor. With no outputs, the windows stay hidden until an output returns. The owner confirmed resolution placement and accepted fixed-size Search without no-match jitter. Temporary diagnostics have been removed. Multi-monitor behavior remains unverified. Existing layout minimums remain: a docked note needs 300 × 280 logical pixels plus its adjacent strip and gap. Smaller outputs can leave controls outside the visible area. Separate note placement remains compositor-owned.
 
@@ -107,7 +109,7 @@ hyprctl layers
 
 Press `Ctrl+C` to stop it.
 
-## File-only visibility preferences
+## File-only preferences
 
 `$XDG_CONFIG_HOME/stickies/config.toml`, normally `~/.config/stickies/config.toml`, retains these keys without Settings controls. Both default to `true`:
 
@@ -118,7 +120,7 @@ hide_in_dnd = true
 
 `hide_in_fullscreen` places the strip and transient search panel on the Top layer, below fullscreen windows. Set it to `false` to use Overlay. Docked notes use Overlay in either case. `hide_in_dnd` hides the strip and transient panel while Omarchy Do Not Disturb is active, preserving an open docked note. Set it to `false` to keep the strip visible. Restart Stickies after editing the file.
 
-Old `white_paper` entries are removed when a valid config loads. `tab_layout` accepts `classic` or `stacked`, defaulting to `stacked`; older `adjacent`/`overlapping` values also load. `marker_style` accepts `dots` or `bar`, defaulting to `bar`. The existing `dots` value now renders pills. Global `font` and `paper` keys are read once to preserve existing note styles, then removed from the file. Other preferences and stored note styles are preserved.
+The file also accepts `marker_style` (default `dots`, legacy `bar`), `visible_notes` (4 or 5) and `playful_edges` (`clean` or `wavy`). Existing explicit values still work. All previous `tab_layout` options now use Stacked. Stickies removes this obsolete key and `white_paper` on migration. Legacy global `font` and `paper` settings migrate to individual notes.
 
 ## Hyprland shortcuts and CLI actions
 
@@ -130,7 +132,6 @@ Stickies accepts one action flag per invocation:
 | `--search` / `search` | Open edge Search and focus it. If Search is already open, keep the current query. |
 | `--toggle-strip` / `toggle-strip` | Reveal dormant tabs, or close edge content and collapse to the marker. Closing still requires a successful save. Reposition is cancelled when collapsing. |
 | `--show-all-notes` / `show-all-notes` | Open All Notes or focus its existing window. |
-| `--toggle-visibility` / `toggle-visibility` | Hide or restore all Stickies windows while retaining open editors. |
 
 When Stickies is running, these flags use [GApplication's command-line forwarding](https://docs.gtk.org/gio/method.Application.add_main_option.html) over the session D-Bus. The second process sends the request to the primary instance and exits. With no running instance, Stickies starts and performs the requested action. Running without a flag retains the normal startup behavior. `stickies --help` lists the flags; unknown flags or multiple different action flags return an error.
 
@@ -145,24 +146,32 @@ o.bind("SUPER + A", "All Notes", "stickies --show-all-notes")
 
 Older Hyprland configurations use `bind = SUPER, N, exec, stickies --new-note` and the equivalent action commands above.
 
-To hide Hyprland's border on pop-out notes while keeping the All Notes border:
+To remove extra borders and Hyprbars title bars from All Notes and popped-out notes on Omarchy, add this rule to your user Hyprland Lua config.
 
 ```lua
-o.window({ class = "^dev[.]stickies[.]Stickies$", title = "^Stickies · Note$" }, { border_size = 0 })
+local stickiesFrame = {
+  match = { class = "^dev[.]stickies[.]Stickies$", title = "^(All Notes|Stickies · Note)$" },
+  border_size = 0,
+}
+if hl.plugin and hl.plugin.hyprbars then
+  stickiesFrame["hyprbars:no_bar"] = true
+end
+hl.window_rule(stickiesFrame)
 ```
 
-Add that rule to your user Hyprland Lua config, then run `hyprctl reload` and `hyprctl configerrors`.
+Run `hyprctl reload` and `hyprctl configerrors` to check the config.
 
 The `stickies` executable must be on Hyprland's PATH. For a workspace build, substitute the absolute path to `target/debug/stickies` or `target/release/stickies`. Hyprland owns the global keybindings; Stickies does not capture global keys or edit compositor configuration.
 
-## Screen-share invisibility and hide-all
+## Screen recording
 
-Popped-out notes offer **Exclude from screen capture** in their More menu. The choice lasts for the running app session, surviving closing and reopening the note, and clears when Stickies exits.
+On Linux, assume visible notes, menus and edge tabs will appear in full-screen and region recordings. To present another app, select that window as the capture source and check a sample recording with dummy notes first.
 
-- **Windows:** Applies `WDA_EXCLUDEFROMCAPTURE` to the popped-out note window and its popovers (Color, Font, More, context menu, and emoji chooser). If Windows rejects capture exclusion, the note hides immediately and offers Keep hidden (closing the detached window while keeping the exclusion request for retry) or Show without exclusion. Capture exclusion applies to the selected popped-out window; docked notes, All Notes, and Quick Search remain visible unless hidden. [Windows API documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity)
-- **Linux / Wayland:** Wayland compositors control capture redaction. Enabling the toggle sets the detached note's window title to `Stickies · Note · Private` (instead of `Stickies · Note`) so a single compositor rule can redact individual private notes without hiding every detached note. For Hyprland (`no_screen_share`), match app ID `dev.stickies.Stickies` and title `^Stickies · Note · Private$`. [Hyprland window rules](https://wiki.hypr.land/configuring/core/rules/window-rules/)
+On Windows, **Exclude this window from capture** requests [Windows capture exclusion](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity) for a popped-out note and its menus for this session. All Notes, edge tabs and other views of the same note remain visible to the recorder. Check the result with your recorder before using sensitive content.
 
-Run `stickies --toggle-visibility` (or use **Hide / Restore All Stickies** in the Windows tray) to hide or restore the edge marker, Quick Search, docked and detached notes, All Notes, and dialogs in one step while keeping open editors and autosave active. Explicit actions such as `--new-note` or `--show-all-notes` restore visibility before acting.
+### Opening notes in an older build
+
+This branch separates Highlight and Circle from the four formatting marks v0.10.3 reads. On first open it moves those marks from December preview data into a separate column. Older builds can still read the note. Editing the body in an older build clears these extra marks because their positions may have changed. Back up your database before switching builds.
 
 ## Verify the exported D-Bus actions
 
@@ -175,7 +184,7 @@ gdbus call --session \
   --method org.gtk.Actions.List
 ```
 
-The result must contain `new-note`, `search`, `toggle-strip`, `show-all-notes` and `toggle-visibility`; their order may vary. Call the actions through GIO's [exported action interface](https://github.com/GNOME/glib/blob/main/gio/gactiongroupexporter.c):
+The exported actions include `new-note`, `search`, `toggle-strip`, `show-all-notes` and `quit`. Use [GIO’s exported action interface](https://github.com/GNOME/glib/blob/main/gio/gactiongroupexporter.c) to invoke them.
 
 ```bash
 gdbus call --session \

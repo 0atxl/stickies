@@ -54,6 +54,7 @@ const APPLICATION_ID: &str = "dev.stickies.Stickies";
 struct SeparateNote {
     window: gtk::ApplicationWindow,
     editor: Rc<editor::Editor>,
+    #[cfg(target_os = "windows")]
     presentation: Rc<presentation::NotePresentation>,
 }
 
@@ -63,6 +64,7 @@ struct Ui {
     edge_sort: Cell<NoteSort>,
     config: Rc<RefCell<Config>>,
     config_valid: bool,
+    shutting_down: Cell<bool>,
     dnd: Cell<bool>,
     dnd_monitor: RefCell<Option<platform::DndWatch>>,
     #[cfg(target_os = "windows")]
@@ -73,6 +75,7 @@ struct Ui {
     deck: RefCell<AppState>,
     separate: RefCell<HashMap<NoteId, SeparateNote>>,
     manager: RefCell<Option<manager::ManagerWindow>>,
+    #[cfg(target_os = "windows")]
     presentation: presentation::Presentation,
 }
 
@@ -158,15 +161,11 @@ impl Ui {
             let weak = Rc::downgrade(self);
             action.connect_activate(move |_, _| {
                 if let Some(ui) = weak.upgrade() {
-                    if name != "toggle-visibility" {
-                        ui.restore_visibility();
-                    }
                     match name {
                         "new-note" => ui.create_note(),
                         "search" => {
                             if ui.edge.state().is_searching() {
-                                ui.transition_edge(EdgeEvent::FocusWindow);
-                                ui.edge.edge_search.grab_focus();
+                                ui.queue_search_popup(true);
                             } else if ui.close_docked() {
                                 ui.edge.pointer_origin.set(None);
                                 ui.show_edge_search();
@@ -174,7 +173,6 @@ impl Ui {
                         }
                         "toggle-strip" => ui.toggle_strip(),
                         "show-all-notes" => ui.show_manager(),
-                        "toggle-visibility" => ui.toggle_visibility(),
                         _ => unreachable!(),
                     }
                 }
@@ -186,7 +184,6 @@ impl Ui {
             let weak = Rc::downgrade(self);
             action.connect_activate(move |_, _| {
                 if let Some(ui) = weak.upgrade() {
-                    ui.restore_visibility();
                     ui.request_quit();
                 }
             });
@@ -220,23 +217,29 @@ impl Ui {
     }
     fn create_note_with_title(self: &Rc<Self>, title: &str) {
         self.finish_reposition(false).ok();
+        let draft = title.trim().is_empty();
+        // Create first so a failed insert leaves the docked note open.
+        let note = match self.storage.create_new_note(title) {
+            Ok(note) => note,
+            Err(error) => {
+                self.error(&format!("Could not create a note: {error}"));
+                return;
+            }
+        };
         if !self.close_docked() {
+            // The docked note stays open, so the new note has no view. Remove
+            // it rather than leave an unopened note behind.
+            self.storage.delete_note(note.id).ok();
             return;
         }
-        let draft = title.trim().is_empty();
-        let created = self.storage.create_new_note(title);
-        match created {
-            Ok(note) => {
-                self.presentation.forget_note(note.id);
-                if !draft {
-                    self.refresh();
-                }
-                self.open_docked(note.id);
-                if let Some(editor) = self.edge.docked.borrow().as_ref() {
-                    editor.title.grab_focus();
-                }
-            }
-            Err(error) => self.error(&format!("Could not create a note: {error}")),
+        #[cfg(target_os = "windows")]
+        self.presentation.forget_note(note.id);
+        if !draft {
+            self.refresh();
+        }
+        self.open_docked(note.id);
+        if let Some(editor) = self.edge.docked.borrow().as_ref() {
+            editor.title.grab_focus();
         }
     }
     fn note_session(self: &Rc<Self>, id: NoteId) -> Option<Rc<note_session::NoteSession>> {
@@ -272,7 +275,6 @@ impl Ui {
         let timeout = Rc::downgrade(self);
         let editor = editor::Editor::new(session, self.config.clone(), !detached, move || {
             if let Some(ui) = timeout.upgrade()
-                && !ui.presentation.hidden.get()
                 && !ui.edge.output_suspended()
                 && ui.close_docked()
             {
@@ -308,12 +310,21 @@ impl Ui {
                 if let (Some(ui), Some(editor)) = (weak.upgrade(), weak_editor.upgrade())
                     && editor.flush()
                 {
+                    let was_draft = match ui.storage.is_draft(id) {
+                        Ok(draft) => draft,
+                        Err(error) => {
+                            editor.message(&format!("Could not check note: {error}"));
+                            return;
+                        }
+                    };
                     if let Err(error) = manager::change_collection(&ui.storage, id, change) {
                         editor.message(&format!("Could not update note: {error}"));
                         return;
                     }
                     ui.finish_change(id, change);
-                    ui.show_delete_toast(id);
+                    if !was_draft {
+                        ui.show_delete_toast(id);
+                    }
                 }
             });
         }
@@ -356,7 +367,7 @@ impl Ui {
         self.edge.pointer_origin.set(origin);
         if self.separate.borrow().contains_key(&id) {
             self.close_edge_search();
-            self.show_separate(id, true);
+            self.show_separate(id);
             return;
         }
         self.reveal();
@@ -364,12 +375,28 @@ impl Ui {
             return;
         };
         drop(incoming_session);
-        // Search can open an active note outside the visible slots.
-        if self.deck.borrow().note(id).is_none()
-            && self.storage.is_draft(id).ok() == Some(false)
-            && let Ok(note) = self.storage.load_note(id)
-        {
-            self.deck.borrow_mut().dispatch(Action::AddNote(note));
+        // Search can open an active note outside the visible slots. Fail rather
+        // than docking an editor that the deck does not list.
+        let listed = match self.deck.borrow().note(id) {
+            Some(_) => Ok(None),
+            None => match self.storage.is_draft(id) {
+                // Unpublished drafts stay out of the deck until their first save.
+                Ok(true) => Ok(None),
+                Ok(false) => self.storage.load_note(id).map(Some),
+                Err(error) => Err(error),
+            },
+        };
+        match listed {
+            Ok(Some(note)) => {
+                self.deck.borrow_mut().dispatch(Action::AddNote(note));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                editor.stop();
+                self.close_docked();
+                self.error(&format!("Could not open note: {error}"));
+                return;
+            }
         }
         self.deck.borrow_mut().dispatch(Action::OpenNote(id));
         if let Some(previous) = &replacing {
@@ -410,12 +437,13 @@ impl Ui {
             self.refresh_tabs();
             self.reveal();
             self.update_visibility();
+            self.schedule_idle_tabs_hide();
         }
         true
     }
     fn open_separate(self: &Rc<Self>, id: NoteId) {
         if self.separate.borrow().contains_key(&id) {
-            self.show_separate(id, true);
+            self.show_separate(id);
             return;
         }
         let is_docked = self.edge.state() == EdgeState::Docked(id);
@@ -437,6 +465,7 @@ impl Ui {
             .build();
         window.add_css_class("note-window");
         window.set_child(Some(&editor.root));
+        #[cfg(target_os = "windows")]
         let presentation = self.bind_presentation(id, &window, &editor);
         #[cfg(target_os = "linux")]
         {
@@ -549,6 +578,7 @@ impl Ui {
             SeparateNote {
                 window: window.clone(),
                 editor: editor.clone(),
+                #[cfg(target_os = "windows")]
                 presentation,
             },
         );
@@ -558,7 +588,7 @@ impl Ui {
             self.edge.cancel_timers();
             self.dormant();
         }
-        self.show_separate(id, true);
+        self.show_separate(id);
         if window.is_visible() {
             editor.body.grab_focus();
         }
@@ -725,11 +755,10 @@ impl Ui {
     }
 
     fn error(&self, message: &str) {
-        if self.presentation.hidden.get() {
-            self.presentation
-                .errors
-                .borrow_mut()
-                .push(message.to_owned());
+        // Saves flushed during shutdown can still report failures, but no
+        // window can show their dialog once the application is closing.
+        if self.shutting_down.get() {
+            eprintln!("Stickies is shutting down and could not show: {message}");
             return;
         }
         let dialog = gtk::AlertDialog::builder()
@@ -824,21 +853,11 @@ fn build(application: &gtk::Application, startup_error_pending: &Rc<Cell<bool>>)
     let storage = match Storage::open(&storage::database_path()) {
         Ok(storage) => Rc::new(storage),
         Err(error) => {
-            let dialog = gtk::AlertDialog::builder()
-                .modal(false)
-                .message("Stickies could not open your notes")
-                .detail(error.to_string())
-                .build();
-            let hold = application.hold();
-            let pending = startup_error_pending.clone();
-            pending.set(true);
-            dialog.choose(
-                None::<&gtk::Window>,
-                None::<&gtk::gio::Cancellable>,
-                move |_| {
-                    pending.set(false);
-                    drop(hold);
-                },
+            startup_error(
+                application,
+                startup_error_pending,
+                "Stickies could not open your notes",
+                error.to_string(),
             );
             return None;
         }
@@ -860,15 +879,25 @@ fn build(application: &gtk::Application, startup_error_pending: &Rc<Cell<bool>>)
             config.legacy_note_defaults[0].then_some(config.font),
             config.legacy_note_defaults[1].then_some(config.paper),
         ) {
-            eprintln!("Stickies could not preserve per-note appearance: {error}");
+            startup_error(
+                application,
+                startup_error_pending,
+                "Stickies could not preserve per-note appearance",
+                error.to_string(),
+            );
             return None;
         }
         config.font = config::Font::Theme;
         config.paper = config::Paper::Plain;
         config.legacy_note_defaults = [false; 2];
         if let Err(error) = config.save(&config::config_path()) {
-            eprintln!(
-                "Stickies preserved note styles but could not retire global defaults: {error}"
+            startup_error(
+                application,
+                startup_error_pending,
+                "Stickies could not update the configuration",
+                format!(
+                    "Note styles were preserved, but the old global defaults could not be removed: {error}"
+                ),
             );
             return None;
         }
@@ -924,6 +953,7 @@ fn build(application: &gtk::Application, startup_error_pending: &Rc<Cell<bool>>)
         edge_sort: Cell::new(NoteSort::Recent),
         config: Rc::new(RefCell::new(config)),
         config_valid: valid,
+        shutting_down: Cell::new(false),
         dnd: Cell::new(false),
         dnd_monitor: RefCell::new(None),
         #[cfg(target_os = "windows")]
@@ -933,6 +963,7 @@ fn build(application: &gtk::Application, startup_error_pending: &Rc<Cell<bool>>)
         deck: RefCell::new(AppState::new(Vec::new())),
         separate: RefCell::new(HashMap::new()),
         manager: RefCell::new(None),
+        #[cfg(target_os = "windows")]
         presentation: presentation::Presentation::default(),
     });
     apply_motion_preference(ui.config.borrow().reduced_motion);
@@ -959,6 +990,7 @@ fn build(application: &gtk::Application, startup_error_pending: &Rc<Cell<bool>>)
         let Some(ui) = shutdown_ui.borrow_mut().take() else {
             return;
         };
+        ui.shutting_down.set(true);
         ui.edge.disconnect_monitors();
         ui.flush_sessions_on_shutdown();
         #[cfg(target_os = "linux")]
@@ -997,6 +1029,32 @@ fn build(application: &gtk::Application, startup_error_pending: &Rc<Cell<bool>>)
     });
     ui.dnd_monitor.replace(monitor);
     Some(ui)
+}
+
+/// Reports a startup failure that leaves no window, and keeps the application
+/// alive until the alert is dismissed so startup does not run again behind it.
+fn startup_error(
+    application: &gtk::Application,
+    startup_error_pending: &Rc<Cell<bool>>,
+    message: &str,
+    detail: String,
+) {
+    let dialog = gtk::AlertDialog::builder()
+        .modal(false)
+        .message(message)
+        .detail(detail)
+        .build();
+    let hold = application.hold();
+    let pending = startup_error_pending.clone();
+    pending.set(true);
+    dialog.choose(
+        None::<&gtk::Window>,
+        None::<&gtk::gio::Cancellable>,
+        move |_| {
+            pending.set(false);
+            drop(hold);
+        },
+    );
 }
 
 #[cfg(test)]
@@ -2166,7 +2224,7 @@ mod edge_tests {
                 let tab = ui.edge.tabs.first_child().unwrap().first_child().unwrap();
                 let horizontal = matches!(edge, ScreenEdge::Top | ScreenEdge::Bottom);
                 let bounds = tab.compute_bounds(&ui.edge.strip_root).unwrap();
-                assert_eq!(bounds.height() as i32, if horizontal { 24 } else { 80 });
+                assert_eq!(bounds.height() as i32, if horizontal { 24 } else { 104 });
                 if horizontal {
                     assert!((80..=112).contains(&(bounds.width() as i32)));
                     assert!(tab.first_child().unwrap().is::<gtk::Label>());
@@ -2496,6 +2554,11 @@ mod edge_tests {
             (config::Theme::Paper, config::Appearance::Light, "paper"),
             (config::Theme::Playful, config::Appearance::Light, "playful"),
             (
+                config::Theme::Notebook,
+                config::Appearance::Light,
+                "notebook",
+            ),
+            (
                 config::Theme::Minimal,
                 config::Appearance::Light,
                 "minimal-light",
@@ -2537,6 +2600,21 @@ mod edge_tests {
                 settle();
                 let popup = button.popover().unwrap();
                 assert!(popup.is_mapped());
+                assert!(!popup.has_arrow());
+                if label == "color" {
+                    let swatches = &editor.controls.colors;
+                    assert_eq!(swatches.iter().filter(|(b, _)| b.is_visible()).count(), 8);
+                    let expand =
+                        find_widget(popup.upcast_ref(), &|w| w.has_css_class("palette-expand"))
+                            .unwrap()
+                            .downcast::<gtk::ToggleButton>()
+                            .unwrap();
+                    expand.set_active(true);
+                    settle();
+                    assert_eq!(swatches.iter().filter(|(b, _)| b.is_mapped()).count(), 16);
+                    expand.set_active(false);
+                    settle();
+                }
                 assert!(
                     find_widget(popup.upcast_ref(), &|w| w.is::<gtk::MenuButton>()
                         || w.is::<gtk::DropDown>())

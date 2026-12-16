@@ -33,7 +33,6 @@ const CMD_TOGGLE_STRIP: usize = 2;
 const CMD_SEARCH: usize = 3;
 const CMD_ALL_NOTES: usize = 4;
 const CMD_QUIT: usize = 5;
-const CMD_VISIBILITY: usize = 6;
 
 thread_local! {
     static APP_HANDLE: RefCell<Option<glib::WeakRef<gtk::Application>>> = const { RefCell::new(None) };
@@ -149,14 +148,12 @@ unsafe extern "system" fn tray_wnd_proc(
                     let s_toggle = wide_null("Toggle Edge Strip");
                     let s_search = wide_null("Quick Search");
                     let s_all = wide_null("All Notes && Settings");
-                    let s_visibility = wide_null("Hide / Restore All Stickies");
                     let s_quit = wide_null("Quit Stickies");
 
                     AppendMenuW(menu, MF_STRING, CMD_NEW_NOTE, s_new.as_ptr());
                     AppendMenuW(menu, MF_STRING, CMD_TOGGLE_STRIP, s_toggle.as_ptr());
                     AppendMenuW(menu, MF_STRING, CMD_SEARCH, s_search.as_ptr());
                     AppendMenuW(menu, MF_STRING, CMD_ALL_NOTES, s_all.as_ptr());
-                    AppendMenuW(menu, MF_STRING, CMD_VISIBILITY, s_visibility.as_ptr());
                     AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
                     AppendMenuW(menu, MF_STRING, CMD_QUIT, s_quit.as_ptr());
 
@@ -187,7 +184,6 @@ unsafe extern "system" fn tray_wnd_proc(
                                 CMD_TOGGLE_STRIP => app.activate_action("toggle-strip", None),
                                 CMD_SEARCH => app.activate_action("search", None),
                                 CMD_ALL_NOTES => app.activate_action("show-all-notes", None),
-                                CMD_VISIBILITY => app.activate_action("toggle-visibility", None),
                                 CMD_QUIT => app.activate_action("quit", None),
                                 _ => (),
                             }
@@ -239,12 +235,14 @@ impl TrayIcon {
                 null_mut(),
             );
             if hwnd.is_null() {
+                eprintln!("Stickies could not create its tray host window.");
                 return None;
             }
 
             let (hicon, owns_icon) = load_app_icon();
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, hicon as isize);
             if !add_icon(hwnd, hicon) {
+                eprintln!("Stickies could not add its tray icon.");
                 if owns_icon {
                     let _ = DestroyIcon(hicon);
                 }

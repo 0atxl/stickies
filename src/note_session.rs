@@ -37,6 +37,7 @@ pub struct NoteSession {
     mutation_depth: Cell<usize>,
     isolated: Cell<bool>,
     formatting_error: Option<String>,
+    draft_error: Option<String>,
 }
 
 impl NoteSession {
@@ -72,7 +73,12 @@ impl NoteSession {
             cursor: body.cursor_position(),
             selection: body.cursor_position(),
         };
-        let draft = storage.is_draft(note.id).unwrap_or(false);
+        // A failed lookup keeps the note. Guessing a draft could delete a
+        // published blank note when its last view closes.
+        let (draft, draft_error) = match storage.is_draft(note.id) {
+            Ok(draft) => (draft, None),
+            Err(error) => (false, Some(format!("Could not load draft state: {error}"))),
+        };
         let session = Rc::new(Self {
             title,
             body,
@@ -98,6 +104,7 @@ impl NoteSession {
             mutation_depth: Cell::new(0),
             isolated: Cell::new(false),
             formatting_error,
+            draft_error,
         });
         let weak = Rc::downgrade(&session);
         session.title.connect_text_notify(move |_| {
@@ -345,17 +352,21 @@ impl NoteSession {
                 .is_empty()
     }
 
+    /// Whether a view other than `view` still shows the shared body.
+    pub fn has_other_view(&self, view: &gtk::TextView) -> bool {
+        self.views
+            .borrow()
+            .iter()
+            .filter_map(|v| v.upgrade())
+            .any(|other| other != *view && other.buffer() == self.body)
+    }
+
     // Release only this view. A draft remains editable in any other window.
     pub fn release_view(&self, view: &gtk::TextView) -> bool {
         if !self.flush() {
             return false;
         }
-        let other_view = self
-            .views
-            .borrow()
-            .iter()
-            .filter_map(|v| v.upgrade())
-            .any(|other| other != *view && other.buffer() == self.body);
+        let other_view = self.has_other_view(view);
         if self.draft.get() && !other_view {
             if self.is_blank() && self.storage.is_archived(self.id()).ok() == Some(false) {
                 if let Err(error) = self.storage.delete_note(self.id()) {
@@ -421,7 +432,7 @@ impl NoteSession {
                 button.add_css_class("inline-check");
                 button.set_focus_on_click(false);
                 button.set_active(active);
-                button.update_property(&[gtk::accessible::Property::Label("Completed")]);
+                button.update_property(&[gtk::accessible::Property::Label("Checklist item")]);
                 let weak = Rc::downgrade(self);
                 let target = anchor.clone();
                 button.connect_toggled(move |b| {
@@ -430,6 +441,9 @@ impl NoteSession {
                     };
                     if session.decorating.get() || target.is_deleted() {
                         return;
+                    }
+                    if b.is_active() {
+                        crate::note_text::check_off(b, &target);
                     }
                     session.edit_action(|| {
                         crate::checklist::set_checked(
@@ -466,6 +480,7 @@ impl NoteSession {
                 .clone()
                 .or_else(|| self.style_error.borrow().clone())
                 .or_else(|| self.pin_error.borrow().clone())
+                .or_else(|| self.draft_error.clone())
         })
     }
     pub fn is_dirty(&self) -> bool {
@@ -523,10 +538,17 @@ impl NoteSession {
     }
 
     pub fn sync_pin(&self) {
-        if let Ok(note) = self.storage.load_note(self.id()) {
-            self.pinned.set(note.pinned);
-            self.notify();
+        match self.storage.load_note(self.id()) {
+            Ok(note) => {
+                self.pinned.set(note.pinned);
+                self.pin_error.borrow_mut().take();
+            }
+            Err(error) => {
+                self.pin_error
+                    .replace(Some(format!("Could not refresh pin: {error}")));
+            }
         }
+        self.notify();
     }
 
     pub fn set_color(self: &Rc<Self>, color: NoteColor) {
@@ -615,16 +637,29 @@ pub fn decorate_checklists(buffer: &gtk::TextBuffer) {
         buffer.tag_table().add(&tag);
         tag
     });
+    // A hanging indent lines up wrapped text after the checkbox and its gap.
+    let item = buffer.tag_table().lookup("check-item").unwrap_or_else(|| {
+        let tag = gtk::TextTag::builder()
+            .name("check-item")
+            .indent(-crate::edge_surface::scale_px(26))
+            .build();
+        buffer.tag_table().add(&tag);
+        tag
+    });
     let (start, end) = buffer.bounds();
     buffer.remove_tag(&tag, &start, &end);
+    buffer.remove_tag(&item, &start, &end);
     for line in 0..buffer.line_count() {
         if let Some(mut start) = buffer.iter_at_line(line)
-            && crate::checklist::checked(&start) == Some(true)
+            && let Some(checked) = crate::checklist::checked(&start)
         {
             let mut end = start;
             end.forward_to_line_end();
-            start.forward_char();
-            buffer.apply_tag(&tag, &start, &end);
+            buffer.apply_tag(&item, &start, &end);
+            if checked {
+                start.forward_char();
+                buffer.apply_tag(&tag, &start, &end);
+            }
         }
     }
 }
@@ -637,7 +672,7 @@ pub fn style_checklists(buffer: &gtk::TextBuffer, config: &crate::config::Config
     let color = if config.theme == crate::config::Theme::Minimal && crate::appearance::dark(config)
     {
         gtk::gdk::RGBA::new(0.72, 0.73, 0.74, 1.)
-    } else if config.clean_playful() {
+    } else if config.theme == crate::config::Theme::Playful {
         gtk::gdk::RGBA::new(0.36, 0.42, 0.38, 1.)
     } else {
         gtk::gdk::RGBA::new(0.37, 0.35, 0.32, 1.)
@@ -661,7 +696,7 @@ pub fn readonly_checklists(view: &gtk::TextView) {
         check.set_active(active);
         check.set_can_target(false);
         check.set_focusable(false);
-        check.update_property(&[gtk::accessible::Property::Label("Completed")]);
+        check.update_property(&[gtk::accessible::Property::Label("Checklist item")]);
         view.add_child_at_anchor(&check, &anchor);
     }
     decorate_checklists(&buffer);
@@ -1084,19 +1119,17 @@ mod tests {
         assert_eq!(text(), original);
         assert_eq!(spans(&session.body), formatting);
 
-        // Switching prefixes preserves formatting, including the old marker.
+        // A bullet replaces the full checkbox. Formatting on the item survives.
+        // Undo must also recover formatting inside the old marker.
         session.body.place_cursor(&iter(&session.body, 6));
         session.edit_action(|| crate::editor::toggle_line(&view, "- "));
         settle();
-        assert_eq!(text(), original.strip_prefix("- ").unwrap());
-        assert!(spans(&session.body).contains(&Span {
-            start: 0,
-            end: 2,
-            mark: Mark::Italic
-        }));
-        assert!(spans(&session.body).contains(&Span {
-            start: 4,
-            end: 8,
+        assert_eq!(text(), original.replacen("- [ ] ", "- ", 1));
+        let converted = spans(&session.body);
+        assert!(!converted.iter().any(|span| span.mark == Mark::Italic));
+        assert!(converted.contains(&Span {
+            start: 2,
+            end: 6,
             mark: Mark::Underline
         }));
         session.undo(false);
@@ -1179,6 +1212,21 @@ mod tests {
                 .block_on(archived.clipboard().read_text_future())
                 .unwrap()
                 .unwrap(),
+            original
+        );
+        // Cutting the read-only preview copies the selection without deleting it.
+        let item = crate::text_editing::iter(&buffer, 6);
+        buffer.select_range(&buffer.start_iter(), &item);
+        archived.emit_by_name::<()>("cut-clipboard", &[]);
+        assert_eq!(
+            glib::MainContext::default()
+                .block_on(archived.clipboard().read_text_future())
+                .unwrap()
+                .unwrap(),
+            "- [ ] "
+        );
+        assert_eq!(
+            crate::checklist::text(&buffer, &buffer.start_iter(), &buffer.end_iter()),
             original
         );
         window.destroy();
@@ -1592,9 +1640,15 @@ mod tests {
         );
         // Count content saves separately from these immediate style writes.
         saves.set(0);
+        // A view that stays open keeps the shared buffer's selection.
+        session
+            .body
+            .select_range(&session.body.start_iter(), &session.body.end_iter());
         // A closing view must not cancel the other view's pending autosave.
         first.stop();
         drop(first);
+        assert!(session.body.has_selection(), "open view keeps selection");
+        session.body.place_cursor(&session.body.end_iter());
         let main_loop = glib::MainLoop::new(None, false);
         let finish = main_loop.clone();
         glib::timeout_add_local_once(Duration::from_millis(850), move || finish.quit());
@@ -1707,6 +1761,29 @@ mod tests {
         );
         assert!(session.flush());
         assert!(session.error().is_none());
+        // A failed pin reload is reported; the next successful one clears it.
+        let row = id.value().to_string();
+        let archive = format!("UPDATE notes SET archived_at = 0 WHERE id = {row}");
+        connection.execute_batch(&archive).unwrap();
+        session.sync_pin();
+        assert!(session.error().unwrap().contains("Could not refresh pin"));
+        let restore = format!("UPDATE notes SET archived_at = NULL WHERE id = {row}");
+        connection.execute_batch(&restore).unwrap();
+        session.sync_pin();
+        assert!(session.pinned());
+        assert!(session.error().is_none());
+        // A failed draft lookup is reported rather than passing silently.
+        let lost = storage
+            .create_note("Vanished", "Body", NoteColor::Yellow)
+            .unwrap();
+        let remove = format!(
+            "UPDATE notes SET deleted_at = 0 WHERE id = {}",
+            lost.id.value()
+        );
+        connection.execute_batch(&remove).unwrap();
+        let lost = NoteSession::new(lost, storage.clone(), || {});
+        assert!(lost.error().unwrap().contains("draft state"));
+        drop(lost);
 
         connection.execute_batch("CREATE TRIGGER reject_style BEFORE INSERT ON note_styles BEGIN SELECT RAISE(FAIL, 'style failure'); END;").unwrap();
         session.set_style(NoteStyle::default());

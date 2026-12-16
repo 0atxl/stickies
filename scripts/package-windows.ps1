@@ -127,7 +127,7 @@ try {
     # Build the exact snapshot we distribute, including the untracked Rust modules.
     # Do not copy the repository, agent files, user data, existing ZIPs or build output.
     $Inputs = @("Cargo.toml", "Cargo.lock", "build.rs", "LICENSE", "README.md", "scripts/package-windows.ps1", "packaging/windows.md", "data/dev.stickies.Stickies.png", "data/dev.stickies.Stickies.desktop")
-    foreach ($Pattern in @("src/*.rs", "assets/*.css", "assets/*.xml", "assets/fonts/*.ttf", "assets/fonts/*-LICENSE.txt", "assets/icons/*.svg", "assets/icons/edge/*.svg", "assets/icons/playful/*.svg", "migrations/*.sql")) {
+    foreach ($Pattern in @("src/*.rs", "assets/*.css", "assets/*.xml", "assets/fonts/*.ttf", "assets/fonts/*-LICENSE.txt", "assets/icons/*.svg", "assets/icons/edge/*.svg", "assets/icons/playful/*.svg", "assets/notebook/*.png", "assets/notebook/*.svg", "migrations/*.sql")) {
         $Inputs += @(Get-ChildItem -Path (Join-Path $RepoRoot $Pattern) -File | ForEach-Object { $_.FullName.Substring($RepoRoot.Length + 1) })
     }
     foreach ($Relative in $Inputs | Sort-Object -Unique) {

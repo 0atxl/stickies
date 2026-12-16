@@ -55,6 +55,7 @@ struct ManagerUi {
     selected: Cell<Option<NoteId>>,
     draft_preview: Cell<Option<(NoteId, Option<NoteId>)>>,
     busy: Cell<bool>,
+    pending_refresh: Cell<Option<Option<NoteId>>>,
     notes: RefCell<Vec<Note>>,
     session: RefCell<Option<Rc<NoteSession>>>,
     subscription: RefCell<Option<Rc<dyn Fn()>>>,
@@ -123,6 +124,11 @@ impl ManagerUi {
     }
     fn refresh(self: &Rc<Self>, preferred: Option<NoteId>) {
         if self.busy.replace(true) {
+            // A save can request a refresh while a refresh or row switch is still
+            // running. Replay it once that finishes.
+            let pending = self.pending_refresh.get();
+            self.pending_refresh
+                .set(Some(preferred.or(pending.flatten())));
             return;
         }
         // Keep a hidden draft in the preview without changing the list selection.
@@ -180,14 +186,17 @@ impl ManagerUi {
                     return;
                 }
             };
-        let target = self.draft_preview.get().map(|(id, _)| id).or_else(|| {
-            preferred
-                .or(previous)
-                .filter(|id| notes.iter().any(|n| n.id == *id))
-        });
+        let preferred = preferred.filter(|id| notes.iter().any(|n| n.id == *id));
+        let target = preferred
+            .or_else(|| self.draft_preview.get().map(|(id, _)| id))
+            .or_else(|| previous.filter(|id| notes.iter().any(|n| n.id == *id)));
         if target != previous && !self.release_editor() {
             self.busy.set(false);
             return;
+        }
+        // An explicit request such as Undo outranks the draft being previewed.
+        if preferred.is_some() {
+            self.draft_preview.set(None);
         }
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
@@ -211,6 +220,12 @@ impl ManagerUi {
             self.clear_editor();
         }
         self.busy.set(false);
+        self.replay_refresh();
+    }
+    fn replay_refresh(self: &Rc<Self>) {
+        if let Some(preferred) = self.pending_refresh.take() {
+            self.refresh(preferred);
+        }
     }
     fn select_list_note(&self, id: Option<NoteId>) {
         let index = id.and_then(|id| self.notes.borrow().iter().position(|n| n.id == id));
@@ -241,6 +256,7 @@ impl ManagerUi {
             }
         }
         self.busy.set(false);
+        self.replay_refresh();
     }
     fn show_note(self: &Rc<Self>, id: NoteId) {
         let archived = match self.storage.is_archived(id) {
@@ -262,12 +278,19 @@ impl ManagerUi {
                 self.message("Could not load note");
                 return;
             };
+            // Take the new session before letting go of the old one. Its read can
+            // fail, and the old buffers need their session until a new one exists.
+            let next = if archived {
+                None
+            } else {
+                (self.callbacks.session)(id)
+            };
+            if !archived && next.is_none() {
+                return;
+            }
             self.subscription.borrow_mut().take();
             self.session.borrow_mut().take();
-            if !archived {
-                let Some(session) = (self.callbacks.session)(id) else {
-                    return;
-                };
+            if let Some(session) = next {
                 self.title.set_buffer(&session.title);
                 self.body.set_buffer(Some(&session.body));
                 session.attach_view(&self.body);
@@ -284,8 +307,9 @@ impl ManagerUi {
                     .set_buffer(&gtk::EntryBuffer::new(Some(note.title.as_str())));
                 let buffer = gtk::TextBuffer::new(None::<&gtk::TextTagTable>);
                 buffer.set_text(&note.body);
-                if let Ok(spans) = self.storage.load_formatting(note.id) {
-                    crate::text_editing::apply(&buffer, &spans);
+                match self.storage.load_formatting(note.id) {
+                    Ok(spans) => crate::text_editing::apply(&buffer, &spans),
+                    Err(e) => self.message(&format!("Could not load text formatting: {e}")),
                 }
                 crate::note_session::decorate_checklists(&buffer);
                 self.body.set_buffer(Some(&buffer));
@@ -328,40 +352,40 @@ impl ManagerUi {
         let archived = self.collection.get() == NoteCollection::Archived;
         self.empty_title.set_text(if has_notes {
             "Choose a note"
+        } else if !self.has_saved_notes.get() {
+            "Welcome to Stickies"
         } else if searching {
             "No matching notes"
         } else if archived {
             "Archive is empty"
-        } else if !self.has_saved_notes.get() {
-            "Welcome to Stickies"
         } else {
             "No active notes"
         });
         self.empty_text.set_text(if has_notes {
             "Select a note from the list to view or edit it."
+        } else if !self.has_saved_notes.get() {
+            "Create your first note.\nClick the edge marker to reach your notes anytime."
         } else if searching {
             "Try another word or clear your search."
         } else if archived {
             "Notes you archive will appear here."
-        } else if !self.has_saved_notes.get() {
-            "Create your first note.\nClick the edge marker to reach your notes anytime."
         } else {
             "Create a note or switch to All to see your archived notes."
         });
         self.empty_action.set_label(if has_notes {
             "Create a note"
+        } else if !self.has_saved_notes.get() {
+            "Create your first note"
         } else if searching {
             "Clear search"
         } else if archived {
             "Back to notes"
-        } else if !self.has_saved_notes.get() {
-            "Create your first note"
         } else {
             "Create a note"
         });
         self.pages.set_visible_child_name("empty");
     }
-    fn sync_editor(&self) {
+    fn sync_editor(self: &Rc<Self>) {
         let defaults = self.config.borrow().clone();
         self.body.set_pixels_above_lines(1);
         self.body.set_pixels_below_lines(3);
@@ -401,22 +425,36 @@ impl ManagerUi {
         if let Some(session) = session {
             self.color.set(session.color());
             self.pin.set_active(session.pinned());
-            self.pin.set_tooltip_text(Some(if session.pinned() {
+            let pin_label = if session.pinned() {
                 "Unpin note"
             } else {
                 "Pin note"
-            }));
+            };
+            self.pin.set_tooltip_text(Some(pin_label));
+            self.pin
+                .update_property(&[gtk::accessible::Property::Label(pin_label)]);
             let error = session.error();
             let error_key = error.clone().map(|message| (session.id(), message));
             if (self.window.is_visible() || error_key.is_none())
                 && *self.last_error.borrow() != error_key
             {
+                let key = error_key.clone();
                 self.last_error.replace(error_key);
                 if let Some(toast) = self.error_toast.borrow_mut().take() {
                     toast.dismiss();
                 }
                 if let Some(error) = &error {
                     let toast = adw::Toast::builder().title(error).use_markup(false).build();
+                    // Show an error again once its toast has been dismissed.
+                    let weak = Rc::downgrade(self);
+                    toast.connect_dismissed(move |_| {
+                        let Some(ui) = weak.upgrade() else {
+                            return;
+                        };
+                        if *ui.last_error.borrow() == key {
+                            ui.last_error.borrow_mut().take();
+                        }
+                    });
                     self.toast.add_toast(toast.clone());
                     self.error_toast.replace(Some(toast));
                 }
@@ -485,12 +523,7 @@ impl ManagerUi {
                 if let Some(snippet) = text.last_child().and_downcast::<gtk::Label>() {
                     let buffer = &session.body;
                     let (start, end) = buffer.bounds();
-                    snippet.set_text(
-                        &crate::checklist::text(buffer, &start, &end)
-                            .lines()
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                    );
+                    snippet.set_text(&note_snippet(&crate::checklist::text(buffer, &start, &end)));
                 }
             }
         } else if let Some(id) = self.selected.get() {
@@ -539,13 +572,15 @@ impl ManagerUi {
             };
             if created < 0 {
                 self.dates.set_text("Draft");
+                self.dates.set_tooltip_text(None);
             } else {
-                self.dates.set_text(&format!(
-                    "Created {}   ·   Updated {}",
-                    date(created),
-                    date(updated)
-                ));
+                self.dates.set_text(&format!("Updated {}", date(updated)));
+                self.dates
+                    .set_tooltip_text(Some(&format!("Created {}", date(created))));
             }
+        } else {
+            self.dates.set_text("");
+            self.dates.set_tooltip_text(None);
         }
     }
     fn create(self: &Rc<Self>) {
@@ -567,8 +602,14 @@ impl ManagerUi {
                 self.title.grab_focus();
             }
             Err(e) => {
-                if let Some(session) = self.session.borrow().as_ref() {
-                    session.attach_view(&self.body);
+                let session = self.session.borrow().clone();
+                if let Some(session) = session {
+                    // Release deletes a blank draft. Do not reattach its buffers.
+                    if self.storage.is_draft(session.id()).is_ok() {
+                        session.attach_view(&self.body);
+                    } else {
+                        self.clear_editor();
+                    }
                 }
                 self.message(&format!("Could not create note: {e}"));
             }
@@ -578,6 +619,12 @@ impl ManagerUi {
         let Some(id) = self.selected.get() else {
             return;
         };
+        // A save-triggered refresh can drop the session, so read the pin target first.
+        let pin = self
+            .session
+            .borrow()
+            .as_ref()
+            .is_none_or(|session| !session.pinned());
         if !self.flush() {
             return;
         }
@@ -591,9 +638,9 @@ impl ManagerUi {
             ManagerChange::Pin => {
                 let session = self.session.borrow().clone();
                 if let Some(session) = session {
-                    session.set_pinned(!session.pinned())
+                    session.set_pinned(pin)
                 } else {
-                    self.storage.set_note_pinned(id, true)
+                    self.storage.set_note_pinned(id, pin)
                 }
             }
             change => change_collection(&self.storage, id, change),
@@ -960,6 +1007,7 @@ pub fn build_window(
         selected: Cell::new(None),
         draft_preview: Cell::new(None),
         busy: Cell::new(false),
+        pending_refresh: Cell::new(None),
         notes: RefCell::new(Vec::new()),
         session: RefCell::new(None),
         subscription: RefCell::new(None),
@@ -1216,7 +1264,7 @@ pub fn build_window(
     let weak = Rc::downgrade(&ui);
     ui.empty_action.connect_clicked(move |_| {
         if let Some(ui) = weak.upgrade() {
-            if !ui.notes.borrow().is_empty() {
+            if !ui.notes.borrow().is_empty() || !ui.has_saved_notes.get() {
                 ui.create();
             } else if !ui.search.text().is_empty() {
                 ui.search.set_text("");
@@ -1262,11 +1310,13 @@ fn menu_button(icon: &str, label: &str) -> gtk::MenuButton {
         .build();
     b.set_valign(gtk::Align::Center);
     b.add_css_class("icon-control");
+    b.update_property(&[gtk::accessible::Property::Label(label)]);
     b
 }
 fn set_menu(menu: &gtk::MenuButton, buttons: &[&gtk::Button]) {
     let popover = gtk::Popover::new();
     popover.add_css_class("note-popover");
+    popover.set_has_arrow(false);
     let box_ = gtk::Box::new(gtk::Orientation::Vertical, 0);
     box_.add_css_class("note-more");
     for button in buttons {
@@ -1278,6 +1328,21 @@ fn set_menu(menu: &gtk::MenuButton, buttons: &[&gtk::Button]) {
     popover.set_child(Some(&box_));
     menu.set_popover(Some(&popover));
 }
+fn note_snippet(body: &str) -> String {
+    body.lines()
+        .map(|line| {
+            if let Some(text) = line.strip_prefix("- [ ] ") {
+                format!("□ {text}")
+            } else if let Some(text) = line.strip_prefix("- [x] ") {
+                format!("✓ {text}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 fn note_row(note: &Note, archived: bool, updated: Option<i64>) -> gtk::ListBoxRow {
     let row = gtk::ListBoxRow::new();
     appearance::set_color(&row, note.color);
@@ -1295,7 +1360,7 @@ fn note_row(note: &Note, archived: bool, updated: Option<i64>) -> gtk::ListBoxRo
         &note.title
     }));
     title.add_css_class("row-title");
-    let snippet = gtk::Label::new(Some(&note.body.lines().collect::<Vec<_>>().join(" · ")));
+    let snippet = gtk::Label::new(Some(&note_snippet(&note.body)));
     snippet.add_css_class("row-snippet");
     for l in [&title, &snippet] {
         l.set_xalign(0.);
@@ -1471,7 +1536,8 @@ mod feedback_tests {
 
         for (theme, font, dark) in [
             (Theme::Paper, crate::config::Font::Kalam, false),
-            (Theme::Playful, crate::config::Font::Handwritten, false),
+            (Theme::Playful, crate::config::Font::Theme, false),
+            (Theme::Notebook, crate::config::Font::Theme, false),
             (Theme::Minimal, crate::config::Font::Grotesk, false),
             (Theme::Minimal, crate::config::Font::Mono, true),
         ] {

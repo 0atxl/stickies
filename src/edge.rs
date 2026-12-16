@@ -111,12 +111,6 @@ glib::wrapper! {
 const WIDTH: i32 = 420;
 const HEIGHT: i32 = 500;
 const TAB_GAP: i32 = -8;
-fn tab_gap(config: &Config) -> i32 {
-    match config.tab_layout {
-        config::TabLayout::Classic => 8,
-        config::TabLayout::Stacked => TAB_GAP,
-    }
-}
 // Covers the largest horizontal wave at either end, including its shadow.
 const TAB_INSET: i32 = 24;
 const TAB_MAGNIFICATION: f64 = 0.24;
@@ -131,16 +125,9 @@ fn tab_draw_order(count: usize, front: Option<usize>) -> Vec<usize> {
     order
 }
 
-fn tab_hover_target(index: usize, position: f64, layout: config::TabLayout) -> f64 {
+fn tab_hover_target(index: usize, position: f64) -> f64 {
     if !position.is_finite() {
         return 0.;
-    }
-    if layout == config::TabLayout::Classic {
-        return if index == position.round() as usize {
-            1.
-        } else {
-            0.
-        };
     }
     let distance = ((index as f64 - position).abs() / 1.5).min(1.);
     (1. + (distance * std::f64::consts::PI).cos()) / 2.
@@ -324,6 +311,8 @@ pub(super) struct Strip {
     pub(super) strip_root: gtk::Overlay,
     pub(super) strip_offset: Cell<Option<i32>>,
     pub(super) horizontal_tab_width: Cell<i32>,
+    // Tab count and available width that horizontal_tab_width was measured for.
+    horizontal_tab_layout: Cell<(i32, i32)>,
     pub(super) reposition_error: gtk::Label,
     pub(super) strip_bounds: Cell<(i32, i32, i32, i32)>,
     pub(super) panel_bounds: Cell<(i32, i32, i32, i32)>,
@@ -600,6 +589,7 @@ impl Strip {
             strip_root,
             strip_offset: Cell::new(None),
             horizontal_tab_width: Cell::new(0),
+            horizontal_tab_layout: Cell::new((0, 0)),
             reposition_error,
             strip_bounds: Cell::new((0, 0, 0, 0)),
             panel_bounds: Cell::new((0, 0, 0, 0)),
@@ -644,10 +634,6 @@ impl Strip {
             outgoing_origin: Cell::new(None),
             outgoing_session: RefCell::new(None),
         }
-    }
-    pub(super) fn suspend_search_popup(&self) {
-        self.cancel_search_popup();
-        self.search_popover.popdown();
     }
     pub(super) fn state(&self) -> EdgeState {
         self.state.get()
@@ -887,7 +873,7 @@ impl Ui {
         progress: f64,
         hovers: &[Rc<motion::Motion>],
     ) {
-        let gap = tab_gap(config);
+        let gap = TAB_GAP;
         let edge = config.edge;
         let length = if matches!(edge, ScreenEdge::Top | ScreenEdge::Bottom) {
             tab.width_request()
@@ -908,30 +894,24 @@ impl Ui {
                 direction * hover.value() * TAB_MAGNIFICATION * f64::from(length) / 2.
             })
             .sum();
-        let stacked = config.tab_layout == config::TabLayout::Stacked;
-        let inset = TAB_INSET as f32 + if stacked { spread as f32 } else { 0. };
+        let inset = TAB_INSET as f32 + spread as f32;
         let distance = (24. * (1. - progress)) as f32;
-        let pull = if stacked {
-            0.
-        } else {
-            6. * hovers.get(index).map_or(0., |hover| hover.value()) as f32
-        };
         let (x, y) = match edge {
             ScreenEdge::Left => (
-                -distance + pull - if stacked { 0. } else { 6. },
+                -distance,
                 inset + index as f32 * (tab.height_request() + gap) as f32,
             ),
             ScreenEdge::Right => (
-                distance - pull,
+                distance,
                 inset + index as f32 * (tab.height_request() + gap) as f32,
             ),
             ScreenEdge::Top => (
                 inset + index as f32 * (tab.width_request() + gap) as f32,
-                -distance + pull - if stacked { 0. } else { 6. },
+                -distance,
             ),
             ScreenEdge::Bottom => (
                 inset + index as f32 * (tab.width_request() + gap) as f32,
-                distance - pull,
+                distance,
             ),
         };
         let (width, height) = (tab.width_request() as f32, tab.height_request() as f32);
@@ -942,11 +922,7 @@ impl Ui {
             ScreenEdge::Bottom => (width / 2., height),
         };
         let hover = hovers.get(index).map_or(0., |hover| hover.value());
-        let scale = if stacked {
-            (1. + TAB_MAGNIFICATION * hover) as f32
-        } else {
-            1.
-        };
+        let scale = (1. + TAB_MAGNIFICATION * hover) as f32;
         let transform = gtk::gsk::Transform::new()
             .translate(&gtk::graphene::Point::new(x, y))
             .translate(&gtk::graphene::Point::new(cx, cy))
@@ -990,7 +966,7 @@ impl Ui {
                 &hovers,
             );
         }
-        if self.config.borrow().tab_layout == config::TabLayout::Classic {
+        if self.edge.state().docked_id().is_some() {
             self.edge.pointer.queue_draw();
         }
     }
@@ -1004,11 +980,7 @@ impl Ui {
                     f64::NAN
                 };
             for (index, hover) in self.edge.tab_hover.borrow().iter().enumerate() {
-                hover.jump(tab_hover_target(
-                    index,
-                    position,
-                    self.config.borrow().tab_layout,
-                ));
+                hover.jump(tab_hover_target(index, position));
             }
             self.paint_hover_tabs();
         }
@@ -1328,6 +1300,9 @@ impl Ui {
         self.refresh_tabs_inner(false);
         self.transition_edge(EdgeEvent::Visibility);
         self.queue_edge_layout();
+        // Canceling the timers above also dropped a pending collapse. Tabs that
+        // stay revealed must still hide once the pointer is outside the edge.
+        self.schedule_idle_tabs_hide();
     }
 
     // One idle pass per burst of content/configure/allocation events. A pass
@@ -1383,7 +1358,6 @@ impl Ui {
                 }
                 if ui.edge.state().is_searching()
                     && !ui.edge.output_suspended()
-                    && !ui.presentation.hidden.get()
                     && let Some(request_focus) = ui.edge.search_popup_request.get()
                     && ui.popup_edge_search(request_focus)
                 {
@@ -1521,10 +1495,8 @@ impl Ui {
             if let Some(ui) = weak.upgrade()
                 && ui.edge.state().is_searching()
                 && !ui.edge.output_suspended()
-                && !ui.presentation.hidden.get()
             {
                 ui.close_edge_search();
-                ui.schedule_hide();
             }
         });
         let weak = Rc::downgrade(ui);
@@ -1609,9 +1581,9 @@ impl Ui {
                     }
                     if let Some(ui) = weak.upgrade() {
                         ui.edge.pointer_inside_edge.set(false);
-                        if ui.config.borrow().edge_hover_enabled {
-                            ui.schedule_hide();
-                        }
+                        // Hover controls opening only. A click-opened strip
+                        // still collapses on leave, and a pending reveal stops.
+                        ui.schedule_hide();
                     }
                 });
             }
@@ -1664,15 +1636,31 @@ impl Ui {
         let click = gtk::GestureClick::new();
         {
             let weak = Rc::downgrade(ui);
-            click.connect_released(move |_, _, _, _| {
+            click.connect_released(move |_, _, x, y| {
                 if let Some(ui) = weak.upgrade() {
-                    ui.reveal();
+                    // The toast is an overlay child whose label has no click
+                    // handler of its own. A click on it must not reveal the tabs.
+                    let (left, top, width, height) = ui.edge.toast_bounds.get();
+                    let point = gtk::graphene::Point::new(x as f32, y as f32);
+                    let on_toast = ui.edge.toast_note.get().is_some()
+                        && gtk::graphene::Rect::new(
+                            left as f32,
+                            top as f32,
+                            width as f32,
+                            height as f32,
+                        )
+                        .contains_point(&point);
+                    if !on_toast {
+                        ui.reveal();
+                    }
                 }
             });
         }
         strip_root.add_controller(click);
         let drag = gtk::GestureDrag::new();
         drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        // Each entry is (the drag began in Reposition, its start offset). Only
+        // a drag that began on the dormant marker may save a position.
         let initial = Rc::new(Cell::new(None));
         {
             let weak = Rc::downgrade(ui);
@@ -1687,11 +1675,12 @@ impl Ui {
                         return;
                     }
                     ui.edge.cancel_timers();
-                    initial.set(Some(
+                    initial.set(Some((
+                        ui.edge.state().is_repositioning(),
                         ui.edge
                             .reposition_offset()
                             .unwrap_or(ui.config.borrow().marker_offset),
-                    ));
+                    )));
                 }
             });
         }
@@ -1700,7 +1689,7 @@ impl Ui {
             let initial = initial.clone();
             drag.connect_drag_update(move |gesture, x, y| {
                 if let Some(ui) = weak.upgrade()
-                    && let Some(start) = initial.get()
+                    && let Some((_, start)) = initial.get()
                     && ui.edge.state().is_repositioning()
                 {
                     gesture.set_state(gtk::EventSequenceState::Claimed);
@@ -1711,7 +1700,7 @@ impl Ui {
         {
             let weak = Rc::downgrade(ui);
             drag.connect_drag_end(move |_, x, y| {
-                let Some(start) = initial.take() else {
+                let Some((repositioning, start)) = initial.take() else {
                     return;
                 };
                 if let Some(ui) = weak.upgrade()
@@ -1719,7 +1708,10 @@ impl Ui {
                 {
                     if ui.edge.state().is_repositioning() {
                         ui.preview_reposition(start, x, y);
-                    } else if ui.edge.state().docked_id().is_none() && x.hypot(y) >= 3.0 {
+                    } else if !repositioning
+                        && ui.edge.state().docked_id().is_none()
+                        && x.hypot(y) >= 3.0
+                    {
                         let mut config = ui.config.borrow().clone();
                         let next = ui.dragged_offset(start, x, y);
                         if (next - config.marker_offset).abs() > f64::EPSILON {
@@ -1827,7 +1819,6 @@ impl Ui {
                             if index == 0
                                 && ui.edge.search_selection_pending.get()
                                 && !ui.edge.output_suspended()
-                                && !ui.presentation.hidden.get()
                                 && ui.keep_search_selection_visible()
                             {
                                 ui.edge.search_selection_pending.set(false);
@@ -1857,9 +1848,6 @@ impl Ui {
         if previous.is_searching() && !state.is_searching() {
             self.edge.cancel_search_popup();
             self.edge.search_selection_pending.set(false);
-        }
-        if self.presentation.hidden.get() {
-            return;
         }
         if state != previous {
             self.prepare_motion(previous, state);
@@ -1921,6 +1909,22 @@ impl Ui {
         let focused_control = gtk::prelude::GtkWindowExt::focus(&self.edge.strip_window)
             .filter(|widget| widget.is_ancestor(&self.edge.tabs))
             .map(|widget| widget.widget_name());
+        let config = self.config.borrow().clone();
+        let (notes, loaded) = match self
+            .storage
+            .load_deck_notes(config.visible_notes, self.edge_sort.get())
+        {
+            Ok(notes) => (notes, true),
+            Err(error) => {
+                self.error(&format!("Could not load edge notes: {error}"));
+                // Keep the last good strip once one exists. A first load that
+                // fails still needs the neutral marker and utility buttons.
+                if self.edge.marker.first_child().is_some() {
+                    return;
+                }
+                (Vec::new(), false)
+            }
+        };
         self.edge.tab_hover.borrow_mut().clear();
         while let Some(child) = self.edge.tabs.first_child() {
             self.edge.tabs.remove(&child);
@@ -1928,20 +1932,12 @@ impl Ui {
         while let Some(child) = self.edge.marker.first_child() {
             self.edge.marker.remove(&child);
         }
-        let config = self.config.borrow().clone();
-        let notes = match self
-            .storage
-            .load_deck_notes(config.visible_notes, self.edge_sort.get())
-        {
-            Ok(notes) => notes,
-            Err(error) => {
-                self.error(&format!("Could not load edge notes: {error}"));
-                return;
-            }
-        };
         // The deck retains the open note during editing. Render the saved query
         // directly so changing the slot count also works with a note docked.
-        self.deck.borrow_mut().replace_notes(notes.clone());
+        // A failed read must not replace the deck with an empty list.
+        if loaded {
+            self.deck.borrow_mut().replace_notes(notes.clone());
+        }
         let horizontal = matches!(config.edge, ScreenEdge::Top | ScreenEdge::Bottom);
         let orientation = if horizontal {
             gtk::Orientation::Horizontal
@@ -1955,13 +1951,8 @@ impl Ui {
         // Measure the upright titles, but cap their contribution so a long title
         // cannot widen the whole strip. Both orientations use a slim 24px depth.
         let tab_width = if horizontal {
-            let weight = if config.tab_layout == config::TabLayout::Classic {
-                "Medium"
-            } else {
-                "Semi-Bold"
-            };
             let font_desc =
-                gtk::pango::FontDescription::from_string(&format!("Inter {weight} {}px", s(11)));
+                gtk::pango::FontDescription::from_string(&format!("Inter Semi-Bold {}px", s(11)));
             let title_width = notes
                 .iter()
                 .map(|note| {
@@ -1970,11 +1961,7 @@ impl Ui {
                     } else {
                         &note.title
                     };
-                    let title = if config.tab_layout == config::TabLayout::Classic {
-                        title.to_owned()
-                    } else {
-                        title.to_uppercase()
-                    };
+                    let title = title.to_uppercase();
                     let layout = self.edge.tabs.create_pango_layout(Some(&title));
                     layout.set_font_description(Some(&font_desc));
                     layout.pixel_size().0
@@ -1983,20 +1970,26 @@ impl Ui {
                 .unwrap_or(0);
             let (screen_width, _) = self.note_limits();
             let count = config.visible_notes as i32;
-            let reserved = (count - 1) * tab_gap(&config)
+            let reserved = (count - 1) * TAB_GAP
                 + 2 * TAB_INSET
                 + self.edge.tabs.spacing()
                 + 3 * depth
                 + 2 * motion::HOVER_PAD;
             let available = ((screen_width - reserved) / count).max(depth);
-            let width =
-                if self.edge.state().is_revealed() && self.edge.horizontal_tab_width.get() > 0 {
-                    self.edge.horizontal_tab_width.get()
-                } else {
-                    (title_width + s(20)).clamp(s(80), s(112))
-                }
-                .min(available);
+            let layout = (notes.len() as i32, available);
+            // Keep the revealed width while the same tabs share the same space,
+            // so editing a title never moves the strip. Measure again when a
+            // tab is added or removed or the available width changes.
+            let width = if self.edge.state().is_revealed()
+                && self.edge.horizontal_tab_width.get() > 0
+                && self.edge.horizontal_tab_layout.get() == layout
+            {
+                self.edge.horizontal_tab_width.get()
+            } else {
+                (title_width + s(20)).clamp(s(80), s(112)).min(available)
+            };
             self.edge.horizontal_tab_width.set(width);
+            self.edge.horizontal_tab_layout.set(layout);
             width
         } else {
             self.edge.horizontal_tab_width.set(0);
@@ -2007,16 +2000,12 @@ impl Ui {
         } else {
             let (_, screen_height) = self.note_limits();
             let count = config.visible_notes as i32;
-            let reserved = (count - 1) * tab_gap(&config)
+            let reserved = (count - 1) * TAB_GAP
                 + 2 * TAB_INSET
                 + self.edge.tabs.spacing()
                 + 3 * depth
                 + 2 * motion::HOVER_PAD;
-            let maximum = if config.tab_layout == config::TabLayout::Classic {
-                s(104)
-            } else {
-                s(80)
-            };
+            let maximum = s(104);
             ((screen_height - reserved) / count).clamp(depth, maximum)
         };
         let fixed = glib::Object::new::<TabLayout>().upcast::<gtk::Fixed>();
@@ -2026,7 +2015,7 @@ impl Ui {
             .imp()
             .pointer
             .set(f64::NAN);
-        let gap = tab_gap(&config);
+        let gap = TAB_GAP;
         let inset = 2 * TAB_INSET;
 
         fixed.set_overflow(gtk::Overflow::Visible);
@@ -2053,17 +2042,12 @@ impl Ui {
                 &note.title
             };
             tab.update_property(&[gtk::accessible::Property::Label(title)]);
-            let label =
-                gtk::Label::new(Some(&if config.tab_layout == config::TabLayout::Classic {
-                    title.to_owned()
-                } else {
-                    title.to_uppercase()
-                }));
+            let label = gtk::Label::new(Some(&title.to_uppercase()));
             label.add_css_class("tab-title");
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
             label.set_width_chars(1);
             // Let the tab's allocation determine ellipsis, including the fixed
-            // 60 px rotated label. Natural text width must not escape its inset.
+            // rotated label. Natural text width must not escape its inset.
             label.set_max_width_chars(1);
             label.set_xalign(0.5);
             if horizontal {
@@ -2095,15 +2079,7 @@ impl Ui {
                 text.set_child_transform(&label, Some(&transform));
                 tab.set_child(Some(&text));
             }
-            let extension = if config.tab_layout == config::TabLayout::Classic {
-                s(6)
-            } else {
-                0
-            };
-            tab.set_size_request(
-                tab_width + if horizontal { 0 } else { extension },
-                tab_height + if horizontal { extension } else { 0 },
-            );
+            tab.set_size_request(tab_width, tab_height);
             // Match paint_tab's resting inset before any hover frame arrives.
             let (x, y) = if horizontal {
                 (
@@ -2134,6 +2110,7 @@ impl Ui {
                 }
             });
         }
+        self.edge.marker.remove_css_class("dot-capsule");
         self.edge
             .marker
             .set_spacing(if config.marker_style == config::MarkerStyle::Dots {
@@ -2152,14 +2129,11 @@ impl Ui {
                 self.edge.marker.append(&line);
             }
             config::MarkerStyle::Dots => {
-                // One pill per visible saved note; the empty strip keeps one neutral pill.
+                self.edge.marker.add_css_class("dot-capsule");
                 for index in 0..notes.len().max(1) {
                     let dot = gtk::Box::new(orientation, 0);
-                    dot.add_css_class("marker-pill");
-                    dot.set_size_request(
-                        if horizontal { s(14) } else { s(5) },
-                        if horizontal { s(5) } else { s(14) },
-                    );
+                    dot.add_css_class("marker-dot");
+                    dot.set_size_request(s(7), s(7));
                     if let Some(note) = notes.get(index) {
                         dot.add_css_class("edge-result-color");
                         appearance::set_color(&dot, note.color);
@@ -2198,10 +2172,7 @@ impl Ui {
                     fixed.queue_draw();
                 }
                 for i in 0..count {
-                    ui.animate_tab_hover(
-                        i,
-                        tab_hover_target(i, position, ui.config.borrow().tab_layout),
-                    );
+                    ui.animate_tab_hover(i, tab_hover_target(i, position));
                 }
             });
             let enter = update.clone();
@@ -2365,7 +2336,7 @@ impl Ui {
 
     pub(super) fn queue_search_popup(self: &Rc<Self>, request_focus: bool) {
         self.edge.cancel_search_popup();
-        if self.edge.output_suspended() || self.presentation.hidden.get() {
+        if self.edge.output_suspended() {
             return;
         }
         self.edge.search_popup_request.set(Some(request_focus));
@@ -2402,6 +2373,7 @@ impl Ui {
         self.transition_edge(EdgeEvent::CloseSearch);
         self.edge.pointer_origin.set(None);
         self.place_edge();
+        self.schedule_idle_tabs_hide();
     }
 
     pub(super) fn refresh_edge_search(self: &Rc<Self>) {
@@ -2520,9 +2492,6 @@ impl Ui {
         }
     }
     pub(super) fn schedule_reveal(self: &Rc<Self>) {
-        if self.presentation.hidden.get() {
-            return;
-        }
         let generation = self.edge.cancel_timers();
         self.edge.deferred_hide.set(None);
         if self.edge.strip_phase.get() == StripPhase::Collapsing {
@@ -2544,9 +2513,6 @@ impl Ui {
     }
 
     pub(super) fn reveal(self: &Rc<Self>) {
-        if self.presentation.hidden.get() {
-            return;
-        }
         if self.edge.state().docked_id().is_some() {
             return;
         }
@@ -2575,10 +2541,15 @@ impl Ui {
         self.set_input();
     }
 
-    pub(super) fn schedule_hide(self: &Rc<Self>) {
-        if self.presentation.hidden.get() {
-            return;
+    // Leaving while an editor or Search was open may already have consumed
+    // the leave timer. Returning to tabs won't generate another leave event.
+    pub(super) fn schedule_idle_tabs_hide(self: &Rc<Self>) {
+        if self.edge.state() == EdgeState::Tabs && !self.edge.pointer_inside_edge.get() {
+            self.schedule_hide();
         }
+    }
+
+    pub(super) fn schedule_hide(self: &Rc<Self>) {
         let generation = self.edge.cancel_timers();
         if self.edge.strip_phase.get() == StripPhase::Revealing {
             self.edge.deferred_hide.set(Some(generation));
@@ -2689,9 +2660,6 @@ impl Ui {
         }
     }
     pub(super) fn update_visibility(self: &Rc<Self>) {
-        if self.presentation.hidden.get() {
-            return;
-        }
         if self.config.borrow().hide_in_dnd && self.dnd.get() {
             self.finish_reposition(false).ok();
         }
@@ -2727,11 +2695,6 @@ impl Ui {
                 if class != edge && class != theme {
                     window.remove_css_class(class);
                 }
-            }
-            if config.tab_layout == config::TabLayout::Classic {
-                window.add_css_class("edge-classic");
-            } else {
-                window.remove_css_class("edge-classic");
             }
             window.add_css_class(edge);
             window.add_css_class(theme);
@@ -2857,19 +2820,22 @@ impl Ui {
         if let Some(id) = self.edge.state().docked_id()
             && let Some(fixed) = self.edge.tabs.first_child().and_downcast::<gtk::Fixed>()
         {
+            let selected = format!("note-{id:?}");
             let mut child = fixed.first_child();
             let mut index = 0;
             while let Some(tab) = child {
-                if tab.widget_name() == format!("note-{id:?}") {
+                if tab.widget_name() == selected {
+                    tab.add_css_class("current-note");
                     let length = if horizontal {
                         tab.width_request()
                     } else {
                         tab.height_request()
                     };
                     self.edge.pointer_origin.set(Some(
-                        offset + TAB_INSET + index * (length + tab_gap(&config)) + length / 2,
+                        offset + TAB_INSET + index * (length + TAB_GAP) + length / 2,
                     ));
-                    break;
+                } else {
+                    tab.remove_css_class("current-note");
                 }
                 index += 1;
                 child = tab.next_sibling();
@@ -2910,7 +2876,10 @@ impl Ui {
                     .set_size_request(size.0, size.1);
                 size
             } else {
-                measure(self.edge.stack.child_by_name(panel).unwrap().upcast_ref())
+                let Some(child) = self.edge.stack.child_by_name(panel) else {
+                    return;
+                };
+                measure(child.upcast_ref())
             };
             let origin = self
                 .edge
@@ -2926,8 +2895,7 @@ impl Ui {
                     origin - if horizontal { width / 2 } else { height / 2 },
                     |(_, offset)| offset,
                 );
-            // Keep an in-place switch when the arrow can reach its tab. Otherwise
-            // move the sheet just enough to avoid pointing at a different note.
+            // Preserve the sheet position while the bridge can reach the selected tab.
             let panel_length = if horizontal { width } else { height };
             let margin = 30.min(panel_length / 2);
             let along = along.clamp(origin - panel_length + margin, origin - margin);
@@ -3001,19 +2969,45 @@ impl Ui {
             .apply(self.edge.effects(&self.config.borrow(), self.dnd.get()));
         self.transition_edge(EdgeEvent::Visibility);
         self.place_edge();
-        let weak = Rc::downgrade(self);
-        self.edge.toast_motion.animate(
-            &self.edge.strip_window,
-            1.,
-            motion::PANEL_MS,
-            self.motion_enabled(),
-            move |value| {
-                if let Some(ui) = weak.upgrade() {
-                    ui.edge.delete_toast.set_opacity(value);
+        // Motion jumps to its end state while the strip surface is unmapped,
+        // which skipped the fade during DND or a returning output. Start the
+        // fade on map instead, unless this toast was replaced or dismissed.
+        let fade = {
+            let weak = Rc::downgrade(self);
+            move || {
+                if let Some(ui) = weak.upgrade()
+                    && ui.edge.toast_generation.get() == generation
+                    && ui.edge.toast_note.get().is_some()
+                {
+                    let update = Rc::downgrade(&ui);
+                    ui.edge.toast_motion.animate(
+                        &ui.edge.strip_window,
+                        1.,
+                        motion::PANEL_MS,
+                        ui.motion_enabled(),
+                        move |value| {
+                            if let Some(ui) = update.upgrade() {
+                                ui.edge.delete_toast.set_opacity(value);
+                            }
+                        },
+                        || {},
+                    );
                 }
-            },
-            || {},
-        );
+            }
+        };
+        if self.edge.strip_window.is_mapped() {
+            fade();
+        } else {
+            let once = Rc::new(Cell::new(None::<glib::SignalHandlerId>));
+            let handler = once.clone();
+            let id = self.edge.strip_window.connect_map(move |window| {
+                if let Some(id) = handler.take() {
+                    window.disconnect(id);
+                }
+                fade();
+            });
+            once.set(Some(id));
+        }
         let weak = Rc::downgrade(self);
         self.edge
             .toast_timeout
@@ -3178,9 +3172,7 @@ impl Ui {
         let y = bounds.y() as f64;
         let w = bounds.width() as f64;
         let h = bounds.height() as f64;
-        // Overlap the base far enough to cover the sheet's inset.
-        // Only the portion outside the actual sheet outline gets an arrow stroke.
-        let inset = if session.is_some() { 20. } else { 1. };
+        let inset = 1.;
         let note_path = session.as_ref().and_then(|session| {
             let padding = if config.theme == config::Theme::Playful && !config.clean_playful() {
                 20.
@@ -3241,9 +3233,7 @@ impl Ui {
         // Use the tab's placement and paint transform, not its last allocation.
         // The strip and note have separate frame clocks, so a rebuilt strip can
         // still have stale allocated bounds when this surface draws.
-        if config.tab_layout == config::TabLayout::Classic
-            && config.theme == config::Theme::Playful
-            && let Some(session) = session.as_ref()
+        if let Some(session) = session.as_ref()
             && let Some(fixed) = self.edge.tabs.first_child().and_downcast::<TabLayout>()
         {
             let mut child = fixed.first_child();
@@ -3315,9 +3305,13 @@ impl Ui {
                     let distance = (to - from) * direction;
                     if distance > 0. {
                         let scale = crate::edge_surface::ui_scale();
-                        let note_half = 10. * scale;
+                        // Follow the animated center, leaving the sheet corners clear.
+                        let margin = (46. * scale).min(length / 2.);
+                        let center = tab_center.clamp(start + margin, start + length - margin);
+                        let note_half = 18. * scale;
                         let tab_half =
-                            (18. * scale).min((tab_length / 2. - 12. * scale).max(6. * scale));
+                            (22. * scale).min((tab_length / 2. - 12. * scale).max(6. * scale));
+                        let waist = (10. * scale).min(tab_half * 0.65);
                         let point = |across: f64, along: f64| {
                             if horizontal {
                                 (along, from + across * direction)
@@ -3327,14 +3321,14 @@ impl Ui {
                         };
                         let top = [
                             point(0., center - note_half),
-                            point(distance * 0.45, center - note_half),
-                            point(distance * 0.55, tab_center - tab_half),
+                            point(overlap, center - waist),
+                            point(distance - 2., tab_center - waist),
                             point(distance, tab_center - tab_half),
                         ];
                         let bottom = [
                             point(distance, tab_center + tab_half),
-                            point(distance * 0.55, tab_center + tab_half),
-                            point(distance * 0.45, center + note_half),
+                            point(distance - 2., tab_center + waist),
+                            point(overlap, center + waist),
                             point(0., center + note_half),
                         ];
                         cr.new_path();
@@ -3350,10 +3344,10 @@ impl Ui {
                             bottom[3].1,
                         );
                         cr.close_path();
-                        let tab_color = if config.theme == config::Theme::Minimal {
-                            (r, g, bg)
-                        } else {
-                            session.color().fill()
+                        let tab_color = match config.theme {
+                            config::Theme::Notebook => (231. / 255., 237. / 255., 244. / 255.),
+                            config::Theme::Minimal => (r, g, bg),
+                            _ => session.color().fill(),
                         };
                         let start = point(0., center);
                         let end = point(distance, tab_center);
@@ -3390,30 +3384,19 @@ impl Ui {
                 break;
             }
         }
+        // A draft or overflow note has no visible tab to connect to.
+        if session.is_some() {
+            return;
+        }
         cr.new_path();
         cr.move_to(a.0, a.1);
         cr.line_to(tip.0, tip.1);
         cr.line_to(b.0, b.1);
         cr.set_source_rgb(r, g, bg);
         let _ = cr.fill_preserve();
-        let arrow_path = cr.copy_path().ok();
         let _ = cr.save();
-        if let (Some(note_path), Some(arrow_path)) = (note_path, arrow_path) {
-            cr.new_path();
-            cr.rectangle(x - 32., y - 32., w + 64., h + 64.);
-            cr.append_path(&note_path);
-            cr.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
-            cr.clip();
-            cr.append_path(&arrow_path);
-        }
         cr.set_line_join(gtk::cairo::LineJoin::Round);
-        if session.is_some() && config.clean_playful() {
-            cr.set_source_rgba(0.12, 0.16, 0.13, 0.12);
-            cr.set_line_width(0.8);
-        } else if session.is_some() && config.theme == config::Theme::Playful {
-            cr.set_source_rgb(0.10, 0.12, 0.11);
-            cr.set_line_width(3.2);
-        } else if config.theme == config::Theme::Minimal && appearance::dark(&config) {
+        if config.theme == config::Theme::Minimal && appearance::dark(&config) {
             cr.set_source_rgba(0.75, 0.80, 0.86, 0.12);
             cr.set_line_width(0.7);
         } else if config.theme == config::Theme::Notebook {
@@ -4072,6 +4055,11 @@ mod tests {
             (config::Theme::Paper, config::Appearance::Light, "paper"),
             (config::Theme::Playful, config::Appearance::Light, "playful"),
             (
+                config::Theme::Notebook,
+                config::Appearance::Light,
+                "notebook",
+            ),
+            (
                 config::Theme::Minimal,
                 config::Appearance::Light,
                 "minimal-light",
@@ -4159,6 +4147,7 @@ mod tests {
                     "hovered tab must open its note"
                 );
                 capture(&format!("{prefix}-selected-hover"));
+                crate::text_editing::capture_native(&format!("{prefix}-bridge"));
                 assert!(ui.close_docked());
                 settle(40);
                 assert_eq!(
@@ -4320,7 +4309,7 @@ mod feedback_tests {
 
     #[test]
     #[ignore = "requires Wayland and disposable XDG directories"]
-    fn stacked_tabs_and_bar_keep_clicks_and_bounds_on_every_edge() {
+    fn stacked_tabs_and_markers_keep_clicks_and_bounds_on_every_edge() {
         for key in ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"] {
             assert!(std::path::Path::new(&std::env::var(key).unwrap()).starts_with("/tmp"));
         }
@@ -4355,24 +4344,24 @@ mod feedback_tests {
                 let mut config = ui.config.borrow().clone();
                 config.edge = edge;
                 config.reduced_motion = reduced;
+                config.marker_style = if reduced {
+                    config::MarkerStyle::Bar
+                } else {
+                    config::MarkerStyle::Dots
+                };
                 ui.change_settings(config).unwrap();
                 ui.dormant();
                 settle();
-                assert!(
-                    ui.edge
-                        .marker
-                        .first_child()
-                        .unwrap()
-                        .has_css_class("marker-line")
-                );
-                assert!(
-                    ui.edge
-                        .marker
-                        .first_child()
-                        .unwrap()
-                        .next_sibling()
-                        .is_none()
-                );
+                let marker = ui.edge.marker.first_child().unwrap();
+                if reduced {
+                    assert!(marker.has_css_class("marker-line"));
+                    assert!(marker.next_sibling().is_none());
+                } else {
+                    assert!(marker.has_css_class("marker-dot"));
+                    assert_eq!(marker.width(), marker.height());
+                    assert!(marker.next_sibling().is_some());
+                    crate::text_editing::capture_native(&format!("{edge:?}-marker"));
+                }
                 ui.reveal();
                 settle();
                 let fixed = ui
@@ -4596,16 +4585,29 @@ mod feedback_tests {
                 let (x, y, w, h) = ui.edge.toast_bounds.get();
                 let (sw, sh) = ui.note_limits();
                 assert!(w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= sw && y + h <= sh);
+                // The toast bounds are the strip surface's primary input. Input
+                // also covers the strip itself, so it stays clickable beside
+                // the toast.
                 assert_eq!(
                     ui.strip_input_bounds(),
                     ui.edge.toast_bounds.get(),
-                    "only the toast accepts strip-surface input"
+                    "the toast bounds must be the strip surface's primary input"
+                );
+                let (_, _, strip_width, strip_height) = ui.edge.strip_bounds.get();
+                assert!(
+                    strip_width > 0 && strip_height > 0,
+                    "the strip must keep its own bounds beside the toast"
                 );
             }
         }
         for (theme, appearance, name) in [
             (config::Theme::Paper, config::Appearance::Light, "paper"),
             (config::Theme::Playful, config::Appearance::Light, "playful"),
+            (
+                config::Theme::Notebook,
+                config::Appearance::Light,
+                "notebook",
+            ),
             (
                 config::Theme::Minimal,
                 config::Appearance::Light,

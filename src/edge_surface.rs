@@ -35,7 +35,7 @@ pub fn sync_surface_geometry(
 pub fn apply_input_region(
     window: &gtk::ApplicationWindow,
     primary_bounds: Option<(i32, i32, i32, i32)>,
-    _extra_bounds: Option<(i32, i32, i32, i32)>,
+    extra_bounds: Option<(i32, i32, i32, i32)>,
     _visual_pad: i32,
     _passthrough_bounds: Option<(i32, i32, i32, i32)>,
 ) {
@@ -43,6 +43,10 @@ pub fn apply_input_region(
     if let Some(surface) = window.surface() {
         let region = gtk::cairo::Region::create();
         if let Some((x, y, width, height)) = primary_bounds {
+            let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(x, y, width, height));
+        }
+        // Keep a visible strip clickable beside its delete toast.
+        if let Some((x, y, width, height)) = extra_bounds {
             let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(x, y, width, height));
         }
         surface.set_input_region(Some(&region));
@@ -105,14 +109,14 @@ mod imp_windows {
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                ASFW_ANY, AllowSetForegroundWindow, GWL_EXSTYLE, GetCursorPos, GetSystemMetrics,
+                AllowSetForegroundWindow, GWL_EXSTYLE, GetCursorPos, GetSystemMetrics,
                 GetWindowDisplayAffinity, GetWindowLongPtrW, GetWindowRect, HWND_NOTOPMOST,
                 HWND_TOP, HWND_TOPMOST, MINMAXINFO, SM_SWAPBUTTON, STYLESTRUCT, SWP_NOACTIVATE,
                 SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-                SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, WINDOWPOS,
-                WM_GETMINMAXINFO, WM_NCDESTROY, WM_STYLECHANGING, WM_WINDOWPOSCHANGING,
-                WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_EX_TRANSPARENT,
+                SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, WDA_EXCLUDEFROMCAPTURE,
+                WDA_NONE, WINDOWPOS, WM_GETMINMAXINFO, WM_NCDESTROY, WM_STYLECHANGING,
+                WM_WINDOWPOSCHANGING, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
             },
         },
     };
@@ -125,6 +129,11 @@ mod imp_windows {
     #[cfg_attr(target_os = "windows", link(name = "user32"))]
     unsafe extern "system" {
         fn GetAsyncKeyState(vkey: i32) -> i16;
+    }
+
+    #[cfg_attr(target_os = "windows", link(name = "kernel32"))]
+    unsafe extern "system" {
+        fn GetCurrentProcessId() -> u32;
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -323,32 +332,49 @@ mod imp_windows {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | z_flags,
             );
-            if state.keyboard_mode == KeyboardMode::Exclusive {
-                let _ = AllowSetForegroundWindow(ASFW_ANY);
-                let _ = SetForegroundWindow(hwnd);
-            }
         }
     }
 
-    fn sync_popover_native(popover: &gtk::Popover) {
-        let Some(surface) = popover.surface() else {
-            return;
-        };
+    // Returns false once a popup has been rejected.
+    fn sync_popover_native(popover: &gtk::Popover) -> bool {
         let Some(parent) = popover.root().and_downcast::<gtk::Window>() else {
-            return;
+            // Without an owner the popup's capture protection is unknown.
+            popover.popdown();
+            return false;
         };
-        let Some(parent_surface) = parent.surface() else {
-            return;
+        let failure = parent
+            .downcast_ref::<gtk::ApplicationWindow>()
+            .and_then(|window| window.lookup_action("capture-failed"))
+            .filter(|action| action.is_enabled());
+        let reject = || {
+            if let Some(action) = &failure {
+                popover.popdown();
+                action.activate(None);
+            }
+        };
+        let (Some(surface), Some(parent_surface)) = (popover.surface(), parent.surface()) else {
+            reject();
+            return false;
         };
         unsafe {
             let popup = gdk_win32_surface_get_handle(surface.as_ptr() as *mut c_void);
             let owner = gdk_win32_surface_get_handle(parent_surface.as_ptr() as *mut c_void);
             if popup.is_null() || owner.is_null() {
-                return;
+                reject();
+                return false;
             }
-            let mut affinity = 0u32;
-            if GetWindowDisplayAffinity(owner, &mut affinity) != 0 {
-                let _ = SetWindowDisplayAffinity(popup, affinity);
+            if failure.is_some() {
+                let mut affinity = WDA_NONE;
+                if GetWindowDisplayAffinity(owner, &mut affinity) == 0
+                    || affinity != WDA_EXCLUDEFROMCAPTURE
+                    || SetWindowDisplayAffinity(popup, affinity) == 0
+                {
+                    reject();
+                    return false;
+                }
+            } else {
+                // A reused popup may still have its previous exclusion.
+                let _ = SetWindowDisplayAffinity(popup, WDA_NONE);
             }
             let z = if GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0 {
                 HWND_TOPMOST
@@ -365,11 +391,12 @@ mod imp_windows {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );
         }
+        true
     }
 
     pub fn bind_note_popover(popover: &gtk::Popover) {
         popover.connect_map(|popover| {
-            // Apply display affinity immediately on map to avoid a one-frame leak.
+            // Check protection as soon as GTK maps the popup.
             sync_popover_native(popover);
             let weak = popover.downgrade();
             // Re-apply z-order and affinity after GTK finishes placing the native popup.
@@ -705,7 +732,11 @@ mod imp_windows {
             } else {
                 CreateRectRgn(0, 0, 0, 0)
             };
-            SetWindowRgn(hwnd, hrgn, 1);
+            if SetWindowRgn(hwnd, hrgn, 1) == 0 {
+                // The system did not take the region, so its handle is still ours.
+                DeleteObject(hrgn as _);
+                eprintln!("Stickies could not set the edge window's input region.");
+            }
         }
     }
 
@@ -892,13 +923,24 @@ mod imp_windows {
         fn set_exclusive_zone(&self, _zone: i32) {}
 
         fn set_keyboard_mode(&self, mode: KeyboardMode) {
-            STATES.with(|map| {
+            let previous = STATES.with(|map| {
                 let mut map = map.borrow_mut();
                 let entry = map.entry(key(self)).or_default();
                 entry.window.set(Some(self));
-                entry.keyboard_mode = mode;
+                std::mem::replace(&mut entry.keyboard_mode, mode)
             });
             sync_hwnd_styles_and_z(self);
+            // Only the step into Exclusive may take focus, and only for this
+            // process. Layout, monitor and input-region updates must not retry.
+            if mode == KeyboardMode::Exclusive
+                && previous != KeyboardMode::Exclusive
+                && let Some(hwnd) = window_hwnd(self)
+            {
+                unsafe {
+                    let _ = AllowSetForegroundWindow(GetCurrentProcessId());
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            }
         }
 
         fn keyboard_mode(&self) -> KeyboardMode {

@@ -1,7 +1,7 @@
 use crate::{
     app::NoteColor,
     appearance,
-    config::{Appearance, Config, MarkerStyle, PlayfulEdges, ScreenEdge, Shape, TabLayout, Theme},
+    config::{Appearance, Config, ScreenEdge, Shape, Theme},
 };
 use gtk::prelude::*;
 use std::{
@@ -39,8 +39,6 @@ struct AppearanceControls {
     themes: Vec<(gtk::ToggleButton, Theme)>,
     mode: gtk::Box,
     modes: Vec<gtk::ToggleButton>,
-    playful_row: gtk::Box,
-    playful_edges: Vec<gtk::ToggleButton>,
     motion: gtk::Switch,
     samples: Vec<(Rc<RefCell<Config>>, gtk::DrawingArea)>,
 }
@@ -52,14 +50,6 @@ impl AppearanceControls {
             button.set_active(config.theme == *theme);
         }
         self.mode.set_visible(config.theme == Theme::Minimal);
-        self.playful_row.set_visible(config.theme == Theme::Playful);
-        for (button, edges) in self
-            .playful_edges
-            .iter()
-            .zip([PlayfulEdges::Wavy, PlayfulEdges::Clean])
-        {
-            button.set_active(config.playful_edges == edges);
-        }
         for (index, button) in self.modes.iter().enumerate() {
             button.set_active(config.appearance as usize == index);
         }
@@ -78,9 +68,6 @@ struct PositionControls {
     root: gtk::Box,
     edges: Vec<gtk::ToggleButton>,
     presets: Vec<gtk::ToggleButton>,
-    counts: Vec<gtk::ToggleButton>,
-    layouts: Vec<gtk::ToggleButton>,
-    markers: Vec<gtk::ToggleButton>,
     error: gtk::Label,
     current: Rc<RefCell<Config>>,
     syncing: Cell<bool>,
@@ -105,23 +92,6 @@ impl PositionControls {
         for (index, button) in self.presets.iter().enumerate() {
             button.set_label(labels[index]);
             button.set_active((config.marker_offset - index as f64 / 2.).abs() < 0.000001);
-        }
-        for (button, count) in self.counts.iter().zip([4, 5]) {
-            button.set_active(config.visible_notes == count);
-        }
-        for (button, layout) in self
-            .layouts
-            .iter()
-            .zip([TabLayout::Classic, TabLayout::Stacked])
-        {
-            button.set_active(config.tab_layout == layout);
-        }
-        for (button, marker) in self
-            .markers
-            .iter()
-            .zip([MarkerStyle::Dots, MarkerStyle::Bar])
-        {
-            button.set_active(config.marker_style == marker);
         }
         self.syncing.set(false);
     }
@@ -150,12 +120,6 @@ impl PositionControls {
         move_button.add_css_class("reposition-button");
         position.append(&move_button);
         section(&root, "Position", &position);
-        let counts = choices(&["4", "5"], 0);
-        section(&root, "Visible notes", &counts.0);
-        let layouts = choices(&["Classic", "Stacked"], 1);
-        section(&root, "Tabs", &layouts.0);
-        let markers = choices(&["Pills", "Bar"], 1);
-        section(&root, "Marker", &markers.0);
         let error = gtk::Label::new(None);
         error.set_wrap(true);
         error.set_max_width_chars(28);
@@ -166,9 +130,6 @@ impl PositionControls {
             root,
             edges: edges.1,
             presets: presets.1,
-            counts: counts.1,
-            layouts: layouts.1,
-            markers: markers.1,
             error,
             current,
             syncing: Cell::new(false),
@@ -207,49 +168,6 @@ impl PositionControls {
                 }
             });
         }
-        for (index, button) in controls.counts.iter().enumerate() {
-            let weak = Rc::downgrade(&controls);
-            let change = change.clone();
-            button.connect_toggled(move |button| {
-                if let Some(controls) = weak.upgrade()
-                    && !controls.syncing.get()
-                    && button.is_active()
-                {
-                    let mut config = controls.current.borrow().clone();
-                    config.visible_notes = [4, 5][index];
-                    controls.result(change(config));
-                }
-            });
-        }
-        for (buttons, write) in [
-            (
-                &controls.layouts,
-                (|c: &mut Config, index: usize| {
-                    c.tab_layout = [TabLayout::Classic, TabLayout::Stacked][index]
-                }) as fn(&mut Config, usize),
-            ),
-            (
-                &controls.markers,
-                (|c: &mut Config, index: usize| {
-                    c.marker_style = [MarkerStyle::Dots, MarkerStyle::Bar][index]
-                }) as fn(&mut Config, usize),
-            ),
-        ] {
-            for (index, button) in buttons.iter().enumerate() {
-                let weak = Rc::downgrade(&controls);
-                let change = change.clone();
-                button.connect_toggled(move |button| {
-                    if let Some(controls) = weak.upgrade()
-                        && !controls.syncing.get()
-                        && button.is_active()
-                    {
-                        let mut config = controls.current.borrow().clone();
-                        write(&mut config, index);
-                        controls.result(change(config));
-                    }
-                });
-            }
-        }
         let weak = Rc::downgrade(&controls);
         move_button.connect_clicked(move |_| {
             if let Some(controls) = weak.upgrade() {
@@ -267,7 +185,7 @@ pub fn build(
 ) -> Panel {
     let on_change: Rc<dyn Fn(Config) -> Result<(), String>> = Rc::new(on_change);
     let position = PositionControls::new(current.clone(), on_change.clone(), on_reposition);
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
     root.add_css_class("appearance-panel");
     let error = gtk::Label::new(None);
     error.set_wrap(true);
@@ -291,6 +209,7 @@ pub fn build(
         let button = gtk::ToggleButton::new();
         button.add_css_class("theme-choice");
         button.set_hexpand(true);
+        button.update_property(&[gtk::accessible::Property::Label(name)]);
         button.set_group(group.as_ref());
         button.set_active(config.theme == theme);
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -318,7 +237,7 @@ pub fn build(
         );
         samples.push((sample, paper.clone()));
         paper.set_size_request(
-            crate::edge_surface::scale_px(50),
+            crate::edge_surface::scale_px(42),
             crate::edge_surface::scale_px(48),
         );
         overlay.set_child(Some(&paper));
@@ -346,17 +265,13 @@ pub fn build(
     section(&mode, "Mode", &modes.0);
     mode.set_visible(config.theme == Theme::Minimal);
     root.append(&mode);
-    let playful_row = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    let playful_edges = choices(&["Wavy", "Clean"], config.playful_edges as usize);
-    section(&playful_row, "Note edges", &playful_edges.0);
-    playful_row.set_visible(config.theme == Theme::Playful);
-    root.append(&playful_row);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let label = gtk::Label::new(Some("Reduce motion"));
     label.set_xalign(0.);
     label.set_hexpand(true);
     let switch = gtk::Switch::new();
     switch.set_valign(gtk::Align::Center);
+    switch.update_property(&[gtk::accessible::Property::Label("Reduce motion")]);
     switch.set_active(config.reduced_motion);
     row.append(&label);
     row.append(&switch);
@@ -367,8 +282,6 @@ pub fn build(
         themes: theme_buttons,
         mode,
         modes: modes.1,
-        playful_row,
-        playful_edges: playful_edges.1,
         motion: switch,
         samples,
     });
@@ -411,20 +324,6 @@ pub fn build(
                 let mut config = controls.current.borrow().clone();
                 config.appearance =
                     [Appearance::System, Appearance::Light, Appearance::Dark][index];
-                update(config);
-            }
-        });
-    }
-    for (index, button) in appearance.playful_edges.iter().enumerate() {
-        let weak = Rc::downgrade(&appearance);
-        let update = update.clone();
-        button.connect_toggled(move |button| {
-            if let Some(controls) = weak.upgrade()
-                && button.is_active()
-                && !controls.syncing.get()
-            {
-                let mut config = controls.current.borrow().clone();
-                config.playful_edges = [PlayfulEdges::Wavy, PlayfulEdges::Clean][index];
                 update(config);
             }
         });
@@ -544,6 +443,7 @@ pub fn build(
     link_content.append(&gtk::Label::new(Some("Star on GitHub")));
     link_content.append(&crate::ui_assets::image("popout"));
     github.set_child(Some(&link_content));
+    github.update_property(&[gtk::accessible::Property::Label("Star on GitHub")]);
     root.append(&github);
     Panel {
         root: gtk::ScrolledWindow::builder()

@@ -37,6 +37,7 @@ pub struct NoteControls {
     pub archive: Option<gtk::Button>,
     pub restore: Option<gtk::Button>,
     pub delete: gtk::Button,
+    #[cfg(target_os = "windows")]
     pub capture_exclusion: Option<gtk::CheckButton>,
     color_dot: gtk::Box,
     surface: Surface,
@@ -47,6 +48,7 @@ fn popup(button: &gtk::MenuButton, child: &impl IsA<gtk::Widget>) -> gtk::Popove
     let popup = gtk::Popover::new();
     popup.add_css_class("note-popover");
     popup.set_autohide(false);
+    popup.set_has_arrow(false);
     popup.set_position(gtk::PositionType::Top);
     popup.set_child(Some(child));
     button.set_popover(Some(&popup));
@@ -72,7 +74,7 @@ impl NoteControls {
         root.set_halign(gtk::Align::Center);
         let pages = gtk::Stack::new();
         pages.set_transition_type(gtk::StackTransitionType::None);
-        pages.set_hhomogeneous(true);
+        pages.set_hhomogeneous(false);
         pages.set_vhomogeneous(true);
         let normal = gtk::Box::new(gtk::Orientation::Horizontal, s(8));
         pages.add_named(&normal, Some("settings"));
@@ -129,12 +131,14 @@ impl NoteControls {
             let size_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             size_row.add_css_class("text-controls");
             size_row.set_homogeneous(true);
-            for (size, label, tooltip) in [
-                (NoteTextSize::Small, "S", "Small text"),
-                (NoteTextSize::Medium, "M", "Medium text"),
-                (NoteTextSize::Large, "L", "Large text"),
+            for (size, class, tooltip) in [
+                (NoteTextSize::Small, "small", "Small text"),
+                (NoteTextSize::Medium, "medium", "Medium text"),
+                (NoteTextSize::Large, "large", "Large text"),
             ] {
-                let button = gtk::ToggleButton::with_label(label);
+                let button = gtk::ToggleButton::with_label("A");
+                button.add_css_class(class);
+                button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
                 button.set_tooltip_text(Some(tooltip));
                 if let Some((first, _)) = sizes.first() {
                     button.set_group(Some(first));
@@ -142,8 +146,7 @@ impl NoteControls {
                 size_row.append(&button);
                 sizes.push((button, size));
             }
-            typography.append(&size_row);
-            let families = gtk::Box::new(gtk::Orientation::Horizontal, s(4));
+            let families = gtk::Box::new(gtk::Orientation::Vertical, s(2));
             families.add_css_class("font-choices");
             for (font, name) in [
                 (Font::Handwritten, "Virgil"),
@@ -151,7 +154,19 @@ impl NoteControls {
                 (Font::Mono, "JetBrains Mono"),
                 (Font::Kalam, "Kalam"),
             ] {
-                let button = gtk::ToggleButton::with_label("Aa");
+                let button = gtk::ToggleButton::new();
+                let sample = gtk::Label::new(Some(name));
+                sample.set_xalign(0.);
+                sample.set_hexpand(true);
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, s(12));
+                row.append(&sample);
+                let tick = gtk::Label::new(Some("✓"));
+                button
+                    .bind_property("active", &tick, "visible")
+                    .sync_create()
+                    .build();
+                row.append(&tick);
+                button.set_child(Some(&row));
                 button.set_tooltip_text(Some(name));
                 button.update_property(&[gtk::accessible::Property::Label(name)]);
                 let mut description =
@@ -161,44 +176,69 @@ impl NoteControls {
                         name
                     });
                 description.set_absolute_size(
-                    19. * crate::edge_surface::ui_scale() * gtk::pango::SCALE as f64,
+                    15. * crate::edge_surface::ui_scale() * gtk::pango::SCALE as f64,
                 );
                 let attributes = gtk::pango::AttrList::new();
                 attributes.insert(gtk::pango::AttrFontDesc::new(&description));
-                if let Some(label) = button.child().and_downcast::<gtk::Label>() {
-                    label.set_attributes(Some(&attributes));
-                }
+                sample.set_attributes(Some(&attributes));
                 if let Some((first, _)) = fonts.first() {
                     button.set_group(Some(first));
                 }
                 families.append(&button);
                 fonts.push((button, font));
             }
-            let default_font = gtk::ToggleButton::with_label("Theme default");
-            default_font.add_css_class("font-default-choice");
+            let default_font = gtk::ToggleButton::new();
+            default_font.set_child(Some(&ui_assets::image("restore")));
+            default_font.update_property(&[gtk::accessible::Property::Label("Use theme font")]);
             default_font.set_tooltip_text(Some("Use the active theme's default font"));
             if let Some((first, _)) = fonts.first() {
                 default_font.set_group(Some(first));
             }
             fonts.push((default_font.clone(), Font::Theme));
-            typography.prepend(&default_font);
-            typography.prepend(&families);
+            typography.append(&families);
+            size_row.append(&default_font);
+            typography.append(&size_row);
             popup(&text, &typography)
         };
         let mut colors = Vec::new();
         let color_popover = {
             let grid = gtk::Grid::new();
             grid.add_css_class("note-controls");
-            grid.set_row_spacing(7);
-            grid.set_column_spacing(7);
-            for (index, color) in NoteColor::ALL.into_iter().enumerate() {
+            grid.set_row_spacing(s(6) as u32);
+            grid.set_column_spacing(s(6) as u32);
+            let expand = gtk::ToggleButton::new();
+            expand.add_css_class("palette-expand");
+            expand.set_child(Some(&ui_assets::image("more")));
+            expand.set_tooltip_text(Some("More colors"));
+            expand.update_property(&[gtk::accessible::Property::Label("More colors")]);
+            grid.attach(&expand, 4, 0, 1, 2);
+            use NoteColor::*;
+            let primary = [Green, Yellow, Pink, Blue, Purple, Orange, Teal, Indigo];
+            let extra = NoteColor::ALL.into_iter().filter(|c| !primary.contains(c));
+            for (index, value) in primary.into_iter().chain(extra).enumerate() {
                 let button = gtk::ToggleButton::new();
                 button.add_css_class("color-swatch");
-                button.add_css_class(&appearance::color_class(color));
-                button.set_tooltip_text(Some(color.label()));
-                grid.attach(&button, index as i32 % 8, index as i32 / 8, 1, 1);
-                colors.push((button, color));
+                button.add_css_class(&appearance::color_class(value));
+                button.set_tooltip_text(Some(value.label()));
+                button.update_property(&[gtk::accessible::Property::Label(value.label())]);
+                if index >= primary.len() {
+                    expand
+                        .bind_property("active", &button, "visible")
+                        .sync_create()
+                        .build();
+                }
+                grid.attach(&button, index as i32 % 4, index as i32 / 4, 1, 1);
+                colors.push((button, value));
             }
+            // Reveal the second half on open if it contains the saved selection.
+            let secondary: Vec<_> = colors
+                .iter()
+                .skip(primary.len())
+                .map(|(button, _)| button.clone())
+                .collect();
+            grid.connect_map(move |_| {
+                expand.set_active(secondary.iter().any(|button| button.is_active()));
+            });
             popup(&color, &grid)
         };
         let commands = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -240,33 +280,40 @@ impl NoteControls {
             bullet = Some(bullets);
             numbered = Some(numbers);
         }
-        let copy = action("copy", "Copy", "Copy text");
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, s(4));
+        actions.add_css_class("note-actions");
+        actions.set_homogeneous(true);
+        commands.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        commands.append(&actions);
+        let copy = ui_assets::icon("copy", "Copy text");
         let archive =
-            (surface == Surface::Preview).then(|| action("archive", "Archive", "Archive note"));
+            (surface == Surface::Preview).then(|| ui_assets::icon("archive", "Archive note"));
         let restore =
-            (surface == Surface::Preview).then(|| action("restore", "Restore", "Restore note"));
-        let delete = action("delete", "Delete", "Delete note");
+            (surface == Surface::Preview).then(|| ui_assets::icon("restore", "Restore note"));
+        let delete = gtk::Button::new();
+        let delete_row = gtk::Box::new(gtk::Orientation::Horizontal, s(8));
+        delete_row.append(&ui_assets::image("delete"));
+        delete_row.append(&gtk::Label::new(Some("Delete")));
+        delete.set_child(Some(&delete_row));
+        delete.update_property(&[gtk::accessible::Property::Label("Delete note")]);
         delete.add_css_class("delete-action");
-        commands.append(&copy);
+        actions.append(&copy);
         if let Some(button) = &archive {
-            commands.append(button);
+            actions.append(button);
         }
         if let Some(button) = &restore {
-            commands.append(button);
+            actions.append(button);
             button.set_visible(false);
         }
         if surface == Surface::Docked {
-            let button = action("popout", "Open away", "Open away from edge");
-            commands.append(&button);
+            let button = ui_assets::icon("popout", "Pop out");
+            actions.append(&button);
             separate = Some(button);
         }
+        #[cfg(target_os = "windows")]
         let capture_exclusion = (surface == Surface::Detached).then(|| {
-            let button = gtk::CheckButton::with_label("Exclude from screen capture");
-            button.set_tooltip_text(Some(if cfg!(target_os = "windows") {
-                "Applies to this window and its menus for this app session"
-            } else {
-                "Sets window title to Stickies · Note · Private for compositor rules"
-            }));
+            let button = gtk::CheckButton::with_label("Exclude this window from capture");
+            button.set_tooltip_text(Some("Only this window and its menus for this session. Other copies of the note remain visible."));
             commands.append(&button);
             button
         });
@@ -330,6 +377,7 @@ impl NoteControls {
             archive,
             restore,
             delete,
+            #[cfg(target_os = "windows")]
             capture_exclusion,
             color_dot,
             surface,
@@ -416,7 +464,15 @@ impl NoteControls {
             button.set_active(style.paper.unwrap_or(Paper::Plain) == *paper);
         }
         let font = style.font.unwrap_or(Font::Theme);
-        let _ = theme;
+        if let Some((reset, _)) = self.fonts.last() {
+            let name = match theme {
+                Theme::Minimal => "Inter",
+                Theme::Playful => "Kalam",
+                Theme::Notebook => "Kevin Sans",
+                Theme::Paper => "Virgil",
+            };
+            reset.set_tooltip_text(Some(&format!("Use theme font ({name})")));
+        }
         for (button, value) in &self.fonts {
             button.set_active(font == *value);
         }
@@ -489,19 +545,6 @@ fn sync_checklist_button(button: &gtk::ToggleButton, body: &gtk::TextView) {
     end.forward_to_line_end();
     let line = crate::checklist::text(&buffer, &start, &end);
     button.set_active(line.starts_with("- [ ] ") || line.starts_with("- [x] "));
-}
-
-fn action(icon: &str, label: &str, accessible: &str) -> gtk::Button {
-    let button = gtk::Button::new();
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.append(&ui_assets::image(icon));
-    let text = gtk::Label::new(Some(label));
-    text.set_xalign(0.);
-    row.append(&text);
-    button.set_child(Some(&row));
-    button.update_property(&[gtk::accessible::Property::Label(accessible)]);
-    button.set_tooltip_text(Some(accessible));
-    button
 }
 
 fn pattern_sample(paper: Paper) -> gtk::DrawingArea {

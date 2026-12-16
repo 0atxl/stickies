@@ -12,7 +12,7 @@ Installation-free does not mean that data travels with the ZIP. Notes use GLib's
 
 Launch at login is optional and uses the current user's Windows Run registry key with a quoted executable path. Disable it before moving/removing the bundle, or re-enable it from the new location. Saved note bodies, formatting offsets and schema migrations remain the same as on Linux.
 
-The tray offers strip toggling, New Note, Quick Search, All Notes and Quit. Settings also offers Quit Stickies on Linux and Windows through the same application action. Quit flushes all shared sessions and stays open with a visible, editor-owned error dialog if a save fails. Closing All Notes with × does not quit the app. Explorer taskbar recreation re-registers the existing icon. Failed-save retention and Explorer recovery still lack explicit Windows runtime results.
+The tray offers New Note, Toggle Edge Strip, Quick Search, All Notes and Quit. Quit flushes edits. If saving fails, Stickies stays open and reports the error. Closing All Notes with × leaves the app running. Explorer taskbar recreation re-registers the existing icon. Windows runtime checks remain pending.
 
 The edge hosts stay out of the taskbar while the strip, docked note or Search is showing. All Notes and detached notes keep normal taskbar behavior. A Windows subclass preserves the edge hosts' tool-window styles across GTK style updates and removes itself when the native window is destroyed. The tray remains available for strip toggling, opening All Notes and Quit. The taskbar fix is included in the owner-accepted Windows build.
 

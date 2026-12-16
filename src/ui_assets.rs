@@ -133,7 +133,7 @@ pub fn edge_icon(name: &str, label: &str) -> gtk::Button {
 
 pub fn image(name: &str) -> gtk::DrawingArea {
     let image = gtk::DrawingArea::new();
-    let size = crate::edge_surface::scale_px(18);
+    let size = crate::edge_surface::scale_px(16);
     image.set_content_width(size);
     image.set_content_height(size);
     image.set_valign(gtk::Align::Center);
@@ -146,32 +146,43 @@ pub fn image(name: &str) -> gtk::DrawingArea {
     image
 }
 
-fn icon_mask(path: &str, px: i32) -> gtk::cairo::ImageSurface {
+// None when Cairo rejects the buffer; the caller then skips drawing that icon.
+fn icon_mask(path: &str, px: i32) -> Option<gtk::cairo::ImageSurface> {
     let px = px.max(16);
     ICON_MASKS.with(|masks| {
         let key = (path.to_owned(), px);
         if let Some(mask) = masks.borrow().get(&key).cloned() {
-            return mask;
+            return Some(mask);
         }
+        let stride = match gtk::cairo::Format::A8.stride_for_width(px as u32) {
+            Ok(stride) => stride as usize,
+            Err(error) => {
+                eprintln!("Warning: could not size the mask for icon {path}: {error}");
+                return None;
+            }
+        };
         let pixbuf = match gtk::gdk_pixbuf::Pixbuf::from_resource_at_scale(path, px, px, true) {
             Ok(pixbuf) => pixbuf,
             Err(error) => {
                 eprintln!("Warning: could not load icon {path}: {error}");
-                let stride = gtk::cairo::Format::A8.stride_for_width(px as u32).unwrap() as usize;
-                let mask = gtk::cairo::ImageSurface::create_for_data(
+                let mask = match gtk::cairo::ImageSurface::create_for_data(
                     vec![0u8; stride * px as usize],
                     gtk::cairo::Format::A8,
                     px,
                     px,
                     stride as i32,
-                )
-                .unwrap();
+                ) {
+                    Ok(mask) => mask,
+                    Err(error) => {
+                        eprintln!("Warning: could not create the mask for {path}: {error}");
+                        return None;
+                    }
+                };
                 masks.borrow_mut().insert(key, mask.clone());
-                return mask;
+                return Some(mask);
             }
         };
         let bytes = pixbuf.read_pixel_bytes();
-        let stride = gtk::cairo::Format::A8.stride_for_width(px as u32).unwrap() as usize;
         let size = px as usize;
         let width = (pixbuf.width().max(0) as usize).min(size);
         let height = (pixbuf.height().max(0) as usize).min(size);
@@ -193,16 +204,21 @@ fn icon_mask(path: &str, px: i32) -> gtk::cairo::ImageSurface {
                 alpha[(oy + y) * stride + (ox + x)] = value;
             }
         }
-        let mask = gtk::cairo::ImageSurface::create_for_data(
+        let mask = match gtk::cairo::ImageSurface::create_for_data(
             alpha,
             gtk::cairo::Format::A8,
             px,
             px,
             stride as i32,
-        )
-        .unwrap();
+        ) {
+            Ok(mask) => mask,
+            Err(error) => {
+                eprintln!("Warning: could not create the mask for {path}: {error}");
+                return None;
+            }
+        };
         masks.borrow_mut().insert(key, mask.clone());
-        mask
+        Some(mask)
     })
 }
 
@@ -220,7 +236,9 @@ fn set_icon(image: &gtk::DrawingArea, path: &str) {
         let side = width.min(height).max(1);
         let scale = widget.scale_factor().max(1);
         let px = (side * scale).max(16);
-        let mask = icon_mask(&path, px);
+        let Some(mask) = icon_mask(&path, px) else {
+            return;
+        };
         let side_f = f64::from(side);
         let px_f = f64::from(px);
         cr.translate(

@@ -6,6 +6,7 @@ mod imp {
     use super::*;
     #[derive(Default)]
     pub struct NoteText {
+        pub(super) stroke: std::cell::RefCell<Option<(gtk::TextChildAnchor, std::time::Instant)>>,
         buffer_handlers: std::cell::RefCell<Option<(gtk::TextBuffer, Vec<glib::SignalHandlerId>)>>,
     }
     #[glib::object_subclass]
@@ -35,6 +36,7 @@ mod imp {
         }
         fn bind_buffer(&self) {
             self.disconnect_buffer();
+            self.stroke.take();
             let buffer = self.obj().buffer();
             // These tags carry stored spans, without a native decoration property.
             // Repaint after applying/removing one, including history restoration.
@@ -63,6 +65,10 @@ mod imp {
         fn cut_clipboard(&self) {
             let view = self.obj();
             if !view.is_editable() {
+                // Native cut still copies from a read-only view; only deletion stops.
+                if crate::text_editing::copy_selection(view.upcast_ref()).is_none() {
+                    self.parent_cut_clipboard();
+                }
                 return;
             }
             let buffer = view.buffer();
@@ -175,8 +181,9 @@ fn decorate(view: &gtk::TextView, snapshot: &gtk::Snapshot) {
     let em = (ascent + descent).max(1.);
     // Pango's strike/underline thickness can round below a pixel in handwriting fonts.
     let thickness = (em * 0.065).clamp(1.25, 3.);
-    let clean = std::iter::successors(view.parent(), |widget| widget.parent())
-        .any(|widget| widget.has_css_class("clean-note"));
+    if let Some(tag) = &completed {
+        draw_completions(view, snapshot, tag.foreground_rgba().unwrap_or(ink));
+    }
     while !at.is_end() {
         if at.starts_line() && view.line_yrange(&at).0 > visible.y() + visible.height() {
             break;
@@ -184,7 +191,7 @@ fn decorate(view: &gtk::TextView, snapshot: &gtk::Snapshot) {
         let has = |tag: &Option<gtk::TextTag>| tag.as_ref().is_some_and(|tag| at.has_tag(tag));
         let completed_here = has(&completed);
         let underlined = has(&underline);
-        let struck = has(&strike) || completed_here;
+        let struck = has(&strike) && !completed_here;
         if (!underlined && !struck)
             || at.child_anchor().is_some()
             || at.char() == '\n'
@@ -215,16 +222,100 @@ fn decorate(view: &gtk::TextView, snapshot: &gtk::Snapshot) {
                 snapshot.append_color(&color, &gtk::graphene::Rect::new(x, y, width, thickness));
             }
             if struck {
-                let thickness = if completed_here && clean {
-                    (em * 0.045).clamp(1., 1.5)
-                } else {
-                    thickness
-                };
                 let y = baseline - ascent * 0.36;
                 snapshot.append_color(&color, &gtk::graphene::Rect::new(x, y, width, thickness));
             }
         }
         at.forward_cursor_position();
+    }
+}
+
+const SWIPE_SECONDS: f64 = 0.16;
+
+/// Only an explicit check animates. Loading, undo and other views paint the final ink.
+pub fn check_off(button: &gtk::CheckButton, anchor: &gtk::TextChildAnchor) {
+    let Some(view) = button
+        .ancestor(NoteText::static_type())
+        .and_downcast::<NoteText>()
+    else {
+        return;
+    };
+    if !view.is_mapped() || !view.settings().is_gtk_enable_animations() {
+        return;
+    }
+    let start = std::time::Instant::now();
+    view.imp().stroke.replace(Some((anchor.clone(), start)));
+    view.add_tick_callback(move |view, _| {
+        let mut stroke = view.imp().stroke.borrow_mut();
+        if !matches!(stroke.as_ref(), Some((_, time)) if *time == start) {
+            return glib::ControlFlow::Break;
+        }
+        view.queue_draw();
+        if start.elapsed().as_secs_f64() >= SWIPE_SECONDS {
+            stroke.take();
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
+}
+
+fn draw_completions(view: &gtk::TextView, snapshot: &gtk::Snapshot, ink: gtk::gdk::RGBA) {
+    let swipe = view.downcast_ref::<NoteText>().and_then(|view| {
+        let stroke = view.imp().stroke.borrow();
+        let (anchor, start) = stroke.as_ref()?;
+        if anchor.is_deleted() {
+            return None;
+        }
+        let (y, height) = view.line_yrange(&view.buffer().iter_at_child_anchor(anchor));
+        Some((
+            y..y + height,
+            (start.elapsed().as_secs_f64() / SWIPE_SECONDS).min(1.),
+        ))
+    });
+    for rect in mark_runs(view, "completed") {
+        let x = f64::from(rect.x()) - 1.;
+        let w = f64::from(rect.width()) + 3.;
+        let h = f64::from(rect.height());
+        let y = f64::from(rect.y()) + h * 0.53;
+        let pressure = (h * 0.105).clamp(1.9, 3.2).min(w / 4.);
+        let bounds =
+            gtk::graphene::Rect::new(x as f32 - 1., rect.y() as f32, w as f32 + 2., h as f32);
+        let cr = snapshot.append_cairo(&bounds);
+        if let Some((lines, progress)) = &swipe
+            && lines.contains(&rect.y())
+        {
+            cr.rectangle(x, rect.y().into(), w * (1. - (1. - progress).powi(2)), h);
+            cr.clip();
+        }
+        cr.translate(x, y);
+        cr.set_source_rgba(
+            ink.red().into(),
+            ink.green().into(),
+            ink.blue().into(),
+            0.94,
+        );
+        // A shallow upsweep with a heavier start and a fine returning tip.
+        cr.move_to(0., pressure * 0.45);
+        cr.curve_to(
+            w * 0.18,
+            -pressure,
+            w * 0.53,
+            pressure * 0.65,
+            w,
+            -pressure * 1.05,
+        );
+        cr.curve_to(
+            w * 0.9,
+            pressure * 0.32,
+            w * 0.28,
+            pressure * 0.92,
+            pressure,
+            pressure * 1.15,
+        );
+        cr.curve_to(0., pressure * 1.2, 0., pressure * 0.9, 0., pressure * 0.45);
+        cr.close_path();
+        let _ = cr.fill();
     }
 }
 

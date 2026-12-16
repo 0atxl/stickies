@@ -550,7 +550,10 @@ impl Editor {
             return false;
         }
         self.controls.dismiss();
-        self.selection.dismiss();
+        // A view that stays on the shared buffer keeps the selection it shows.
+        if !self.session.has_other_view(&self.body) {
+            self.selection.dismiss();
+        }
         self.stopped.set(true);
         if let Some(s) = self.timeout.borrow_mut().take() {
             s.remove();
@@ -741,8 +744,12 @@ fn toggle_line_replacement(text: &str, prefix: &str) -> String {
         format!("{prefix}{rest}")
     } else if prefix == "1. " {
         text.split_once(". ")
+            .filter(|(number, _)| number.bytes().all(|byte| byte.is_ascii_digit()))
             .filter(|(number, _)| number.parse::<u32>().is_ok())
             .map_or_else(|| format!("{prefix}{text}"), |(_, rest)| rest.to_owned())
+    } else if prefix == "- " && text.starts_with("* ") {
+        // "* " is a bullet prefix too, as in next_list_line.
+        text[2..].to_owned()
     } else if let Some(rest) = text.strip_prefix(prefix) {
         rest.to_owned()
     } else {
@@ -835,6 +842,11 @@ mod tests {
         assert_eq!(toggle_line_replacement("- [ ] ", "- "), "- ");
         assert_eq!(toggle_line_replacement("- Buy milk", "- "), "Buy milk");
         assert_eq!(toggle_line_replacement("3. Buy milk", "1. "), "Buy milk");
+        assert_eq!(toggle_line_replacement("* Buy milk", "- "), "Buy milk");
+        assert_eq!(
+            toggle_line_replacement("+1. Call supplier", "1. "),
+            "1. +1. Call supplier"
+        );
     }
 
     #[test]

@@ -1,15 +1,23 @@
-//! Session-only screen-share exclusion and hide/restore controls.
-use crate::{Ui, app::NoteId, editor};
-use gtk::{glib, prelude::*};
+//! Session-only capture exclusion for detached Windows notes.
+#[cfg(target_os = "windows")]
+use crate::editor;
+use crate::{Ui, app::NoteId};
+#[cfg(target_os = "windows")]
+use gtk::glib;
+use gtk::prelude::*;
+use std::rc::Rc;
+#[cfg(target_os = "windows")]
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
-    rc::Rc,
 };
 
+#[cfg(target_os = "windows")]
 pub(crate) const DETACHED_TITLE: &str = "Stickies · Note";
+#[cfg(target_os = "windows")]
 pub(crate) const PRIVATE_TITLE: &str = "Stickies · Note · Private";
 
+#[cfg(target_os = "windows")]
 pub(crate) fn detached_window_title(excluded: bool) -> &'static str {
     if excluded {
         PRIVATE_TITLE
@@ -18,14 +26,13 @@ pub(crate) fn detached_window_title(excluded: bool) -> &'static str {
     }
 }
 
+#[cfg(target_os = "windows")]
 #[derive(Default)]
 pub(crate) struct Presentation {
-    pub hidden: Cell<bool>,
-    restore: RefCell<Vec<glib::WeakRef<gtk::Window>>>,
-    pub errors: RefCell<Vec<String>>,
     excluded: RefCell<HashSet<NoteId>>,
 }
 
+#[cfg(target_os = "windows")]
 impl Presentation {
     pub(crate) fn forget_note(&self, id: NoteId) {
         self.excluded.borrow_mut().remove(&id);
@@ -44,98 +51,29 @@ impl Presentation {
     }
 }
 
+#[cfg(target_os = "windows")]
 #[derive(Default)]
 pub(crate) struct NotePresentation {
     excluded: Cell<bool>,
     syncing: Cell<bool>,
-    #[cfg(target_os = "windows")]
     failure_pending: Cell<bool>,
 }
 
 impl Ui {
-    pub(crate) fn toggle_visibility(self: &Rc<Self>) {
-        if self.presentation.hidden.get() {
-            self.restore_visibility();
-            return;
-        }
-        self.finish_reposition(false).ok();
-        self.finish_edge_motion();
-        self.edge.cancel_timers();
-        self.presentation.hidden.set(true);
-        let windows: Vec<_> = gtk::Window::list_toplevels()
-            .into_iter()
-            .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
-            .filter(|window| window.is_visible())
-            .collect();
-        self.presentation.restore.replace(
-            windows
-                .iter()
-                .filter(|window| **window != self.edge.window && **window != self.edge.strip_window)
-                .map(|window| window.downgrade())
-                .collect(),
-        );
-        // Unmapping Search emits closed. The hidden flag retains its query and state.
-        self.edge.suspend_search_popup();
-        for window in windows {
-            window.set_visible(false);
-        }
-    }
-
-    pub(crate) fn restore_visibility(self: &Rc<Self>) {
-        if !self.presentation.hidden.replace(false) {
-            return;
-        }
-        self.place_edge();
-        self.update_visibility();
-        if self.edge.state().is_searching() {
-            self.queue_search_popup(false);
-        }
-        let docked = self.edge.docked.borrow().clone();
-        if let Some(editor) = docked {
-            editor.activity();
-        }
-        let windows = self.presentation.restore.take();
-        let live: Vec<_> = gtk::Window::list_toplevels()
-            .into_iter()
-            .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
-            .collect();
-        for window in windows.into_iter().filter_map(|window| window.upgrade()) {
-            if live.contains(&window) {
-                let id = self
-                    .separate
-                    .borrow()
-                    .iter()
-                    .find(|(_, note)| note.window.upcast_ref::<gtk::Window>() == &window)
-                    .map(|(id, _)| *id);
-                if let Some(id) = id {
-                    self.show_separate(id, false);
-                } else {
-                    window.set_visible(true);
-                }
-            }
-        }
-        let errors = self.presentation.errors.take();
-        if !errors.is_empty() {
-            self.error(&errors.join("\n"));
-        }
-    }
-
-    pub(crate) fn show_separate(self: &Rc<Self>, id: NoteId, activate: bool) {
-        let note = self
-            .separate
-            .borrow()
-            .get(&id)
-            .map(|note| (note.window.clone(), note.presentation.clone()));
-        let Some((window, state)) = note else {
-            return;
-        };
-        if self.presentation.hidden.get() {
-            return;
-        }
-        window.set_title(Some(detached_window_title(state.excluded.get())));
+    pub(crate) fn show_separate(self: &Rc<Self>, id: NoteId) {
+        let notes = self.separate.borrow();
+        let Some(note) = notes.get(&id) else { return };
+        let window = note.window.clone();
+        #[cfg(target_os = "windows")]
+        let state = note.presentation.clone();
+        drop(notes);
         #[cfg(target_os = "windows")]
         {
+            window.set_title(Some(detached_window_title(state.excluded.get())));
             gtk::prelude::WidgetExt::realize(&window);
+            if state.failure_pending.get() {
+                return;
+            }
             if state.excluded.get()
                 && let Err(error) = native::apply_capture(&window, true)
             {
@@ -143,13 +81,10 @@ impl Ui {
                 return;
             }
         }
-        if activate {
-            window.present();
-        } else {
-            window.set_visible(true);
-        }
+        window.present();
     }
 
+    #[cfg(target_os = "windows")]
     pub(crate) fn bind_presentation(
         self: &Rc<Self>,
         id: NoteId,
@@ -170,6 +105,29 @@ impl Ui {
         button.set_active(initial);
         state.syncing.set(false);
 
+        // Native text and emoji menus are created lazily. Route a failed
+        // popup back to the same recovery dialog as the owning window.
+        let failed = gtk::gio::SimpleAction::new("capture-failed", None);
+        button
+            .bind_property("active", &failed, "enabled")
+            .sync_create()
+            .build();
+        let weak = Rc::downgrade(self);
+        let weak_window = window.downgrade();
+        let capture_state = state.clone();
+        failed.connect_activate(move |_, _| {
+            if let (Some(ui), Some(window)) = (weak.upgrade(), weak_window.upgrade()) {
+                native::queue_failure(
+                    &window,
+                    &capture_state,
+                    &ui,
+                    id,
+                    "Windows could not protect a menu for this note.".into(),
+                );
+            }
+        });
+        window.add_action(&failed);
+
         let weak = Rc::downgrade(self);
         let weak_window = window.downgrade();
         let weak_editor = Rc::downgrade(editor);
@@ -187,26 +145,34 @@ impl Ui {
             // open menus do not linger or leak into screen shares.
             editor.controls.dismiss();
             let enabled = button.is_active();
-            capture_state.excluded.set(enabled);
-            ui.presentation.set_excluded(id, enabled);
-            window.set_title(Some(detached_window_title(enabled)));
-            #[cfg(target_os = "windows")]
-            {
-                window.set_visible(false);
-                if let Err(error) = native::apply_capture(&window, enabled) {
-                    if enabled {
-                        native::queue_failure(&window, &capture_state, &ui, id, error);
-                    } else {
-                        ui.show_separate(id, true);
-                        editor.message(&error);
-                    }
+            if enabled {
+                capture_state.excluded.set(true);
+                ui.presentation.set_excluded(id, true);
+                window.set_title(Some(PRIVATE_TITLE));
+            }
+            window.set_visible(false);
+            if let Err(error) = native::apply_capture(&window, enabled) {
+                if enabled {
+                    native::queue_failure(&window, &capture_state, &ui, id, error);
                 } else {
-                    ui.show_separate(id, true);
+                    // Windows kept the note excluded. Restore the toggle so the
+                    // window and its menus stay treated as excluded.
+                    capture_state.syncing.set(true);
+                    button.set_active(true);
+                    capture_state.syncing.set(false);
+                    ui.show_separate(id);
+                    editor.message(&error);
                 }
+            } else {
+                // The session request clears only once Windows accepted it.
+                if !enabled {
+                    capture_state.excluded.set(false);
+                    ui.presentation.set_excluded(id, false);
+                }
+                ui.show_separate(id);
             }
         });
 
-        #[cfg(target_os = "windows")]
         {
             let weak = Rc::downgrade(self);
             let capture_state = state.clone();
@@ -241,11 +207,6 @@ impl Ui {
             return;
         }
         window.set_visible(false);
-        if self.presentation.hidden.get() {
-            state.failure_pending.set(false);
-            self.presentation.errors.borrow_mut().push(message);
-            return;
-        }
         let dialog = gtk::AlertDialog::builder()
             .message("The note is hidden because capture exclusion failed")
             .detail(message)
@@ -278,6 +239,11 @@ impl Ui {
                     // Fail closed without leaving an invisible ghost window in self.separate.
                     // The session exclusion request remains set so reopening retries exclusion.
                     ui.close_separate(id);
+                    // A failed save blocks the close and keeps the edits. Show
+                    // the note again rather than leave it hidden with no way back.
+                    if ui.separate.borrow().contains_key(&id) {
+                        ui.show_separate(id);
+                    }
                     return;
                 }
                 state.excluded.set(false);
@@ -298,11 +264,12 @@ impl Ui {
                 if let Err(error) = native::apply_capture(&window, false) {
                     ui.error(&error);
                     ui.close_separate(id);
+                    if ui.separate.borrow().contains_key(&id) {
+                        ui.show_separate(id);
+                    }
                     return;
                 }
-                if !ui.presentation.hidden.get() {
-                    window.set_visible(true);
-                }
+                window.set_visible(true);
             },
         );
     }
@@ -347,6 +314,7 @@ mod native {
         if state.failure_pending.replace(true) {
             return;
         }
+        window.set_visible(false);
         let weak_window = window.downgrade();
         let weak = Rc::downgrade(ui);
         let state = state.clone();
@@ -360,7 +328,7 @@ mod native {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
 

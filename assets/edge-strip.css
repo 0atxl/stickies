@@ -6,7 +6,7 @@
  * Motion is handled in Rust.
  */
 /* ---- shared ---- */
-.edge-window .tab-title { font-family: Inter, sans-serif; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; } /* letter-spacing optional: delete if GTK warns */
+.edge-window .tab-title { font-family: Inter, sans-serif; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; }
 .edge-window .edge-utilities { padding: 0; /* Clipped with GtkWidget::set_overflow(Hidden). */ }
 .edge-window .strip-control { background: transparent; border: none; border-radius: 0; padding: 0; min-width: 24px; min-height: 24px; box-shadow: none; }
 /* Hover/press feedback comes from motion; keep the fill clear. */
@@ -18,37 +18,37 @@
 .edge-window.edge-paper .edge-result-color { box-shadow: 0 0 0 1px rgba(42,39,35,.20); }
 /* paper / right */
 .edge-window.edge-paper.edge-right .edge-utilities {
-  border: none; border-radius: 9px 0 0 9px;
+  border: none; border-radius: 12px 0 0 12px;
   box-shadow: -2px 0 4px rgba(30,25,15,.18); }
 .edge-window.edge-paper.edge-right button.note-tab {
-  border: 1px solid transparent; border-radius: 9px 0 0 9px;
+  border: 1px solid transparent; border-radius: 12px 0 0 12px;
   box-shadow: -2px 0 4px rgba(30,25,15,.18); }
 .edge-window.edge-paper.edge-right .edge-utilities { background-color: #F6EFDB; }
 .edge-window.edge-paper.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#2A2723, .10); }
 /* paper / left */
 .edge-window.edge-paper.edge-left .edge-utilities {
-  border: none; border-radius: 0 9px 9px 0;
+  border: none; border-radius: 0 12px 12px 0;
   box-shadow: 2px 0 4px rgba(30,25,15,.18); }
 .edge-window.edge-paper.edge-left button.note-tab {
-  border: 1px solid transparent; border-radius: 0 9px 9px 0;
+  border: 1px solid transparent; border-radius: 0 12px 12px 0;
   box-shadow: 2px 0 4px rgba(30,25,15,.18); }
 .edge-window.edge-paper.edge-left .edge-utilities { background-color: #F6EFDB; }
 .edge-window.edge-paper.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#2A2723, .10); }
 /* paper / top */
 .edge-window.edge-paper.edge-top .edge-utilities {
-  border: none; border-radius: 0 0 9px 9px;
+  border: none; border-radius: 0 0 12px 12px;
   box-shadow: 0 2px 4px rgba(30,25,15,.18); }
 .edge-window.edge-paper.edge-top button.note-tab {
-  border: 1px solid transparent; border-radius: 0 0 9px 9px;
+  border: 1px solid transparent; border-radius: 0 0 12px 12px;
   box-shadow: 0 2px 4px rgba(30,25,15,.18); }
 .edge-window.edge-paper.edge-top .edge-utilities { background-color: #F6EFDB; }
 .edge-window.edge-paper.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#2A2723, .10); }
 /* paper / bottom */
 .edge-window.edge-paper.edge-bottom .edge-utilities {
-  border: none; border-radius: 9px 9px 0 0;
+  border: none; border-radius: 12px 12px 0 0;
   box-shadow: 0 -2px 4px rgba(30,25,15,.18); }
 .edge-window.edge-paper.edge-bottom button.note-tab {
-  border: 1px solid transparent; border-radius: 9px 9px 0 0;
+  border: 1px solid transparent; border-radius: 12px 12px 0 0;
   box-shadow: 0 -2px 4px rgba(30,25,15,.18); }
 .edge-window.edge-paper.edge-bottom .edge-utilities { background-color: #F6EFDB; }
 .edge-window.edge-paper.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#2A2723, .10); }
@@ -58,37 +58,37 @@
 .edge-window.edge-playful .edge-result-color { box-shadow: 0 0 0 1.5px #2A2723; }
 /* playful / right */
 .edge-window.edge-playful.edge-right .edge-utilities {
-  border: none; border-radius: 9px 0 0 9px;
+  border: none; border-radius: 12px 0 0 12px;
   box-shadow: -2px 0 4px rgba(42,39,35,.22); }
 .edge-window.edge-playful.edge-right button.note-tab {
-  border: 1px solid transparent; border-radius: 9px 0 0 9px;
+  border: 1px solid transparent; border-radius: 12px 0 0 12px;
   box-shadow: -2px 0 4px rgba(42,39,35,.22); }
 .edge-window.edge-playful.edge-right .edge-utilities { background-color: #FFFFFF; }
 .edge-window.edge-playful.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#2A2723, .10); }
 /* playful / left */
 .edge-window.edge-playful.edge-left .edge-utilities {
-  border: none; border-radius: 0 9px 9px 0;
+  border: none; border-radius: 0 12px 12px 0;
   box-shadow: 2px 0 4px rgba(42,39,35,.22); }
 .edge-window.edge-playful.edge-left button.note-tab {
-  border: 1px solid transparent; border-radius: 0 9px 9px 0;
+  border: 1px solid transparent; border-radius: 0 12px 12px 0;
   box-shadow: 2px 0 4px rgba(42,39,35,.22); }
 .edge-window.edge-playful.edge-left .edge-utilities { background-color: #FFFFFF; }
 .edge-window.edge-playful.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#2A2723, .10); }
 /* playful / top */
 .edge-window.edge-playful.edge-top .edge-utilities {
-  border: none; border-radius: 0 0 9px 9px;
+  border: none; border-radius: 0 0 12px 12px;
   box-shadow: 0 2px 4px rgba(42,39,35,.22); }
 .edge-window.edge-playful.edge-top button.note-tab {
-  border: 1px solid transparent; border-radius: 0 0 9px 9px;
+  border: 1px solid transparent; border-radius: 0 0 12px 12px;
   box-shadow: 0 2px 4px rgba(42,39,35,.22); }
 .edge-window.edge-playful.edge-top .edge-utilities { background-color: #FFFFFF; }
 .edge-window.edge-playful.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#2A2723, .10); }
 /* playful / bottom */
 .edge-window.edge-playful.edge-bottom .edge-utilities {
-  border: none; border-radius: 9px 9px 0 0;
+  border: none; border-radius: 12px 12px 0 0;
   box-shadow: 0 -2px 4px rgba(42,39,35,.22); }
 .edge-window.edge-playful.edge-bottom button.note-tab {
-  border: 1px solid transparent; border-radius: 9px 9px 0 0;
+  border: 1px solid transparent; border-radius: 12px 12px 0 0;
   box-shadow: 0 -2px 4px rgba(42,39,35,.22); }
 .edge-window.edge-playful.edge-bottom .edge-utilities { background-color: #FFFFFF; }
 .edge-window.edge-playful.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#2A2723, .10); }
@@ -99,37 +99,37 @@
 .edge-window.edge-minimal button.note-tab { background-color: #FFFFFF; color: #23262B; }
 /* minimal / right */
 .edge-window.edge-minimal.edge-right .edge-utilities {
-  border: none; border-radius: 9px 0 0 9px;
+  border: none; border-radius: 12px 0 0 12px;
   box-shadow: -2px 0 4px rgba(16,24,40,.18); }
 .edge-window.edge-minimal.edge-right button.note-tab {
-  border: 1px solid transparent; border-left-color: var(--edge-accent); border-radius: 9px 0 0 9px;
+  border: 1px solid transparent; border-left-color: var(--edge-accent); border-radius: 12px 0 0 12px;
   box-shadow: inset 2px 0 0 var(--edge-accent), -2px 0 4px rgba(16,24,40,.18); }
 .edge-window.edge-minimal.edge-right .edge-utilities { background-color: #FFFFFF; }
 .edge-window.edge-minimal.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#23262B, .10); }
 /* minimal / left */
 .edge-window.edge-minimal.edge-left .edge-utilities {
-  border: none; border-radius: 0 9px 9px 0;
+  border: none; border-radius: 0 12px 12px 0;
   box-shadow: 2px 0 4px rgba(16,24,40,.18); }
 .edge-window.edge-minimal.edge-left button.note-tab {
-  border: 1px solid transparent; border-right-color: var(--edge-accent); border-radius: 0 9px 9px 0;
+  border: 1px solid transparent; border-right-color: var(--edge-accent); border-radius: 0 12px 12px 0;
   box-shadow: inset -2px 0 0 var(--edge-accent), 2px 0 4px rgba(16,24,40,.18); }
 .edge-window.edge-minimal.edge-left .edge-utilities { background-color: #FFFFFF; }
 .edge-window.edge-minimal.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#23262B, .10); }
 /* minimal / top */
 .edge-window.edge-minimal.edge-top .edge-utilities {
-  border: none; border-radius: 0 0 9px 9px;
+  border: none; border-radius: 0 0 12px 12px;
   box-shadow: 0 2px 4px rgba(16,24,40,.18); }
 .edge-window.edge-minimal.edge-top button.note-tab {
-  border: 1px solid transparent; border-bottom-color: var(--edge-accent); border-radius: 0 0 9px 9px;
+  border: 1px solid transparent; border-bottom-color: var(--edge-accent); border-radius: 0 0 12px 12px;
   box-shadow: inset 0 -2px 0 var(--edge-accent), 0 2px 4px rgba(16,24,40,.18); }
 .edge-window.edge-minimal.edge-top .edge-utilities { background-color: #FFFFFF; }
 .edge-window.edge-minimal.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#23262B, .10); }
 /* minimal / bottom */
 .edge-window.edge-minimal.edge-bottom .edge-utilities {
-  border: none; border-radius: 9px 9px 0 0;
+  border: none; border-radius: 12px 12px 0 0;
   box-shadow: 0 -2px 4px rgba(16,24,40,.18); }
 .edge-window.edge-minimal.edge-bottom button.note-tab {
-  border: 1px solid transparent; border-top-color: var(--edge-accent); border-radius: 9px 9px 0 0;
+  border: 1px solid transparent; border-top-color: var(--edge-accent); border-radius: 12px 12px 0 0;
   box-shadow: inset 0 2px 0 var(--edge-accent), 0 -2px 4px rgba(16,24,40,.18); }
 .edge-window.edge-minimal.edge-bottom .edge-utilities { background-color: #FFFFFF; }
 .edge-window.edge-minimal.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#23262B, .10); }
@@ -140,42 +140,42 @@
 .edge-window.edge-minimal-dark button.note-tab { background-color: #22252C; color: #F0F0EE; }
 /* minimal-dark / right */
 .edge-window.edge-minimal-dark.edge-right .edge-utilities {
-  border: none; border-radius: 9px 0 0 9px;
+  border: none; border-radius: 12px 0 0 12px;
   box-shadow: -2px 0 4px rgba(0,0,0,.35); }
 .edge-window.edge-minimal-dark.edge-right button.note-tab {
-  border: 1px solid transparent; border-left-color: var(--edge-accent); border-radius: 9px 0 0 9px;
+  border: 1px solid transparent; border-left-color: var(--edge-accent); border-radius: 12px 0 0 12px;
   box-shadow: inset 2px 0 0 var(--edge-accent), -2px 0 4px rgba(0,0,0,.35); }
 .edge-window.edge-minimal-dark.edge-right .edge-utilities { background-color: #22252C; }
 .edge-window.edge-minimal-dark.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#F0F0EE, .10); }
 /* minimal-dark / left */
 .edge-window.edge-minimal-dark.edge-left .edge-utilities {
-  border: none; border-radius: 0 9px 9px 0;
+  border: none; border-radius: 0 12px 12px 0;
   box-shadow: 2px 0 4px rgba(0,0,0,.35); }
 .edge-window.edge-minimal-dark.edge-left button.note-tab {
-  border: 1px solid transparent; border-right-color: var(--edge-accent); border-radius: 0 9px 9px 0;
+  border: 1px solid transparent; border-right-color: var(--edge-accent); border-radius: 0 12px 12px 0;
   box-shadow: inset -2px 0 0 var(--edge-accent), 2px 0 4px rgba(0,0,0,.35); }
 .edge-window.edge-minimal-dark.edge-left .edge-utilities { background-color: #22252C; }
 .edge-window.edge-minimal-dark.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#F0F0EE, .10); }
 /* minimal-dark / top */
 .edge-window.edge-minimal-dark.edge-top .edge-utilities {
-  border: none; border-radius: 0 0 9px 9px;
+  border: none; border-radius: 0 0 12px 12px;
   box-shadow: 0 2px 4px rgba(0,0,0,.35); }
 .edge-window.edge-minimal-dark.edge-top button.note-tab {
-  border: 1px solid transparent; border-bottom-color: var(--edge-accent); border-radius: 0 0 9px 9px;
+  border: 1px solid transparent; border-bottom-color: var(--edge-accent); border-radius: 0 0 12px 12px;
   box-shadow: inset 0 -2px 0 var(--edge-accent), 0 2px 4px rgba(0,0,0,.35); }
 .edge-window.edge-minimal-dark.edge-top .edge-utilities { background-color: #22252C; }
 .edge-window.edge-minimal-dark.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#F0F0EE, .10); }
 /* minimal-dark / bottom */
 .edge-window.edge-minimal-dark.edge-bottom .edge-utilities {
-  border: none; border-radius: 9px 9px 0 0;
+  border: none; border-radius: 12px 12px 0 0;
   box-shadow: 0 -2px 4px rgba(0,0,0,.35); }
 .edge-window.edge-minimal-dark.edge-bottom button.note-tab {
-  border: 1px solid transparent; border-top-color: var(--edge-accent); border-radius: 9px 9px 0 0;
+  border: 1px solid transparent; border-top-color: var(--edge-accent); border-radius: 12px 12px 0 0;
   box-shadow: inset 0 2px 0 var(--edge-accent), 0 -2px 4px rgba(0,0,0,.35); }
 .edge-window.edge-minimal-dark.edge-bottom .edge-utilities { background-color: #22252C; }
 .edge-window.edge-minimal-dark.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#F0F0EE, .10); }
 
-/* The marker is a single line with its larger hit area handled in Rust. */
+/* Rust keeps the hit area larger than the visible marker. */
 .edge-window .edge-marker {
   padding: 0; margin: 0; min-width: 0; min-height: 0;
   border: none; border-radius: 0; background: transparent; box-shadow: none;
@@ -185,44 +185,32 @@
 }
 .edge-window.edge-minimal-dark .edge-marker .marker-line { background: #ccc8c0; }
 
+/* Keep the joined edge clear of the accent stripe. */
+.edge-window.edge-minimal button.note-tab.current-note,
+.edge-window.edge-minimal-dark button.note-tab.current-note {
+  border-color: transparent; box-shadow: none;
+}
+.edge-window.edge-minimal-dark button.note-tab.current-note { background-color: #272c32; }
+
 /* The deletion toast shares the strip surface and the edge utility chrome. */
-.edge-window .edge-delete-toast { background: #F6EFDB; color: #2A2723; font-family: Inter, sans-serif; font-size: 13px; border: 1px solid alpha(#2A2723, .16); border-radius: 9px; padding: 6px 10px; box-shadow: 0 2px 4px alpha(black, .18); }
+.edge-window .edge-delete-toast { background: #F6EFDB; color: #2A2723; font-family: Inter, sans-serif; font-size: 13px; border: 1px solid alpha(#2A2723, .16); border-radius: 12px; padding: 6px 10px; box-shadow: 0 2px 4px alpha(black, .18); }
 .edge-window.edge-playful .edge-delete-toast { background: #ffffff; }
 .edge-window.edge-minimal .edge-delete-toast { background: #ffffff; color: #23262B; }
 .edge-window.edge-minimal-dark .edge-delete-toast { background: #22252C; color: #F0F0EE; border-color: alpha(#F0F0EE, .16); box-shadow: 0 2px 4px alpha(black, .35); }
 .edge-window .edge-delete-toast button { background: transparent; color: inherit; border: none; box-shadow: none; padding: 4px 6px; min-height: 22px; border-radius: 5px; font-size: 13px; }
 
-.edge-window .edge-marker .marker-pill { min-width: 0; min-height: 0; border-radius: 3px; box-shadow: none; }
-.edge-window .edge-marker .marker-pill:not(.edge-result-color) { background: #88847d; }
+.edge-window .edge-marker .marker-dot { min-width: 0; min-height: 0; border-radius: 50%; box-shadow: none; }
+.edge-window .edge-marker .marker-dot:not(.edge-result-color) { background: #88847d; }
 
-/* Classic reveals one continuous tab from off screen; no shadow seam. */
-.edge-window.edge-classic .tab-title { font-weight: 500; letter-spacing: 0; }
-/* Shading runs across the tab's depth, with a diffuse shadow at its free edge. */
-.edge-window.edge-classic.edge-right button.note-tab {
-  padding-right: 6px; border-radius: 12px 0 0 12px;
-  background-image: linear-gradient(to right, alpha(white, .18), alpha(white, .03) 55%, alpha(black, .035));
-  box-shadow: inset 1px 1px 2px alpha(white, .24), -2px 2px 7px alpha(black, .14);
+.edge-window .edge-marker.dot-capsule {
+  padding: 10px 7px; background: #fff; box-shadow: 0 2px 8px alpha(black, .10);
 }
-.edge-window.edge-classic.edge-left button.note-tab {
-  padding-left: 6px; border-radius: 0 12px 12px 0;
-  background-image: linear-gradient(to left, alpha(white, .18), alpha(white, .03) 55%, alpha(black, .035));
-  box-shadow: inset -1px 1px 2px alpha(white, .24), 2px 2px 7px alpha(black, .14);
-}
-.edge-window.edge-classic.edge-top button.note-tab {
-  padding-top: 6px; border-radius: 0 0 12px 12px;
-  background-image: linear-gradient(to top, alpha(white, .18), alpha(white, .03) 55%, alpha(black, .035));
-  box-shadow: inset 1px -1px 2px alpha(white, .24), 0 2px 7px alpha(black, .14);
-}
-.edge-window.edge-classic.edge-bottom button.note-tab {
-  padding-bottom: 6px; border-radius: 12px 12px 0 0;
-  background-image: linear-gradient(to bottom, alpha(white, .18), alpha(white, .03) 55%, alpha(black, .035));
-  box-shadow: inset 1px 1px 2px alpha(white, .24), 0 -2px 7px alpha(black, .14);
-}
-.edge-window.edge-classic.edge-minimal.edge-right button.note-tab,
-.edge-window.edge-classic.edge-minimal-dark.edge-right button.note-tab { box-shadow: inset 2px 0 var(--edge-accent), -2px 2px 7px alpha(black, .14); }
-.edge-window.edge-classic.edge-minimal.edge-left button.note-tab,
-.edge-window.edge-classic.edge-minimal-dark.edge-left button.note-tab { box-shadow: inset -2px 0 var(--edge-accent), 2px 2px 7px alpha(black, .14); }
-.edge-window.edge-classic.edge-minimal.edge-top button.note-tab,
-.edge-window.edge-classic.edge-minimal-dark.edge-top button.note-tab { box-shadow: inset 0 -2px var(--edge-accent), 0 2px 7px alpha(black, .14); }
-.edge-window.edge-classic.edge-minimal.edge-bottom button.note-tab,
-.edge-window.edge-classic.edge-minimal-dark.edge-bottom button.note-tab { box-shadow: inset 0 2px var(--edge-accent), 0 -2px 7px alpha(black, .14); }
+.edge-window.edge-minimal-dark .edge-marker.dot-capsule { background: #272c32; }
+.edge-window.edge-notebook .edge-marker.dot-capsule,
+.edge-window.edge-paper .edge-marker.dot-capsule { background: #fbf8f1; }
+.edge-window.edge-right .edge-marker.dot-capsule { border-radius: 14px 0 0 14px; }
+.edge-window.edge-left .edge-marker.dot-capsule { border-radius: 0 14px 14px 0; }
+.edge-window.edge-top .edge-marker.dot-capsule { padding: 7px 10px; border-radius: 0 0 14px 14px; }
+.edge-window.edge-bottom .edge-marker.dot-capsule { padding: 7px 10px; border-radius: 14px 14px 0 0; }
+.edge-window .edge-marker.dot-capsule .marker-dot { box-shadow: inset 0 0 0 1px alpha(black, .08); }
+.edge-window .edge-utilities .strip-control:hover { background: alpha(currentColor, .07); }

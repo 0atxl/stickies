@@ -24,13 +24,15 @@
 .management .metadata { color: var(--muted); font-size: 11px; }
 .management .save-state { color: var(--muted); font-size: 11px; min-height: 16px; }
 .management .save-state.error { color: #b54343; }
+.management .save-error { color: #b54343; }
+.management.minimal-dark .save-error { color: #ff958e; }
 .management .icon-control, .management .icon-control > button {
   min-width: 24px; min-height: 24px; padding: 4px; border: none;
   background: transparent; color: var(--ink); box-shadow: none; border-radius: 6px;
 }
 .management menubutton.icon-control { padding: 0; }
 .management button:disabled { opacity: .4; }
-.management popover > contents { background: var(--rail-bg); color: var(--note-ink); border: 1px solid var(--rail-line); border-radius: 8px; padding: 8px; box-shadow: 0 2px 6px alpha(black, .12); }
+.management popover > contents { background: var(--rail-bg); color: var(--note-ink); border: 1px solid var(--rail-line); border-radius: 15px; padding: 10px; box-shadow: 0 4px 12px alpha(black, .10); }
 .management popover > arrow { background: var(--rail-bg); border: 1px solid var(--rail-line); }
 .management popover:not(.note-popover) button { box-shadow: none; background: transparent; color: var(--ink); padding: 4px 8px; min-height: 24px; font-size: 12px; border: none; }
 .management .appearance-panel { background: var(--app-bg); padding: 16px 14px; }
@@ -110,9 +112,9 @@
 }
 .management.minimal .theme-choice:checked .theme-sample,
 .management.playful .theme-choice:checked .theme-sample { background: var(--selected); }
-.management.minimal .selection-badge, .management.playful .selection-badge {
-  background: var(--focus); color: var(--app-bg);
-}
+.management.minimal .selection-badge { background: var(--focus); color: var(--app-bg); }
+.management.playful .selection-badge { background: var(--focus); color: var(--ink); }
+.management.playful switch:checked slider { background: var(--ink); }
 .management.minimal .theme-sample,
 .management.minimal .empty-action { border-radius: 8px; }
 
@@ -127,7 +129,7 @@
 .management:not(.minimal):not(.playful):not(.notebook) .collection-filters button.selected { background: var(--focus); color: #241b14; }
 .management:not(.minimal):not(.playful):not(.notebook) .row-content { min-height: 55px; padding-right: 10px; border-radius: 8px; }
 .management:not(.minimal):not(.playful):not(.notebook) .note-list row {
-  border: none; border-bottom: 1px solid var(--hairline); border-radius: 0;
+  border: none; border-radius: 0;
   padding-bottom: 5px; margin-bottom: 5px;
 }
 .management:not(.minimal):not(.playful):not(.notebook) .note-list row:selected { background: transparent; }
@@ -142,14 +144,14 @@
 
 .management:not(.minimal):not(.playful):not(.notebook) .note-list { padding-top: 8px; }
 
-/* Playful review: compact content, prominent title, and pink selections. */
-.management.playful { --app-bg: #fffefe; --ink: #202923; --muted: #77797c; --hairline: #e6e1e5; --selected: #ffe5ee; --focus: #ff4f91; }
+/* Playful */
+.management.playful { --app-bg: #fffefe; --ink: #202923; --muted: #77797c; --hairline: #e6e1e5; --selected: #d8f4e2; --focus: #a9e9c1; }
 .management.playful .main-header { min-height: 58px; }
 .management.playful .collection-filters button.selected { background: var(--focus); color: #202923; }
 .management.playful .note-list { padding-top: 8px; }
 .management.playful .row-content { min-height: 55px; padding-right: 10px; border-radius: 8px; }
 .management.playful .note-list row {
-  border: none; border-bottom: 1px solid var(--hairline); border-radius: 0;
+  border: none; border-radius: 0;
   padding-bottom: 5px; margin-bottom: 5px;
 }
 .management.playful .note-list row:selected { background: transparent; }
@@ -160,7 +162,7 @@
 .management.playful .inline-content { padding: 26px 26px 24px; }
 .management.playful .metadata { font-size: 10px; }
 
-/* Minimal Light review: white notes, restrained blue chrome and separate row dividers. */
+/* Minimal light */
 .management.minimal:not(.minimal-dark) {
   --app-bg: #fdfdfe; --ink: #252c34; --muted: #727b86;
   --hairline: #e0e5ec; --selected: #eaf3ff; --focus: #1687ff; --panel-bg: #ffffff;
@@ -170,7 +172,7 @@
 .management.minimal:not(.minimal-dark) .note-list { padding-top: 8px; }
 .management.minimal:not(.minimal-dark) .row-content { min-height: 55px; padding-right: 10px; border-radius: 8px; }
 .management.minimal:not(.minimal-dark) .note-list row {
-  border: none; border-bottom: 1px solid var(--hairline); border-radius: 0;
+  border: none; border-radius: 0;
   padding-bottom: 5px; margin-bottom: 5px;
 }
 .management.minimal:not(.minimal-dark) .note-list row:selected { background: transparent; }
@@ -190,7 +192,7 @@
 .management.minimal-dark .note-list { padding-top: 8px; }
 .management.minimal-dark .row-content { min-height: 55px; padding-right: 10px; border-radius: 8px; }
 .management.minimal-dark .note-list row {
-  border: none; border-bottom: 1px solid var(--hairline); border-radius: 0;
+  border: none; border-radius: 0;
   padding-bottom: 5px; margin-bottom: 5px;
 }
 .management.minimal-dark .note-list row:selected { background: transparent; }
@@ -232,7 +234,7 @@
 
 /* Shared note controls keep the same chrome in both editors. */
 .management { --rail-bg: #fbf8f0; --note-ink: #2d2c29; --rail-line: #e3e0d8; --rail-selected: #ffe4c4; }
-.management.playful { --rail-bg: #fffefe; --note-ink: #202923; --rail-line: #e6e1e5; --rail-selected: #ffe5ee; }
+.management.playful { --rail-bg: #fffefe; --note-ink: #202923; --rail-line: #e6e1e5; --rail-selected: #d8f4e2; }
 .management.minimal { --rail-bg: #ffffff; --note-ink: #252c34; --rail-line: #dfe5ec; --rail-selected: #eaf3ff; }
 .management.minimal-dark { --rail-bg: #272c32; --note-ink: #edf0f4; --rail-line: #414953; --rail-selected: #34465e; }
 .management .setting-row .setting-label { font-size: 12px; font-weight: 400; }

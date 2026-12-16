@@ -166,7 +166,8 @@ pub fn format_selection_prefixes(
     );
 }
 
-/// A mixed selection is inactive; anchors and hidden checklist markers don't count.
+/// A mixed selection is inactive; other anchors and hidden checklist markers don't count.
+/// A selection of only checklist prefixes counts their stored formats.
 pub fn selection_has_mark(buffer: &gtk::TextBuffer, mark: Mark) -> bool {
     let Some((mut at, end)) = buffer.selection_bounds() else {
         return false;
@@ -175,8 +176,14 @@ pub fn selection_has_mark(buffer: &gtk::TextBuffer, mark: Mark) -> bool {
         return false;
     };
     let mut text = false;
+    let mut prefixes = None;
     while at < end {
-        if at.child_anchor().is_none()
+        if let Some(formats) = crate::checklist::formats(&at) {
+            let has = formats
+                .into_iter()
+                .all(|bits| bits & (1 << mark as u8) != 0);
+            prefixes = Some(prefixes.unwrap_or(true) && has);
+        } else if at.child_anchor().is_none()
             && at.char() != '\n'
             && !at.tags().iter().any(|tag| tag.is_invisible())
         {
@@ -187,7 +194,7 @@ pub fn selection_has_mark(buffer: &gtk::TextBuffer, mark: Mark) -> bool {
         }
         at.forward_char();
     }
-    text
+    text || prefixes == Some(true)
 }
 
 /// Keep body history shortcuts attached when All Notes replaces its buffer.
@@ -673,7 +680,10 @@ impl SelectionTools {
         footer: &[gtk::Popover],
     ) -> Self {
         let session: SessionGetter = Rc::new(session);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let row = gtk::Box::new(
+            gtk::Orientation::Horizontal,
+            crate::edge_surface::scale_px(4),
+        );
         row.add_css_class("selection-tools");
         row.set_halign(gtk::Align::Center);
         let mut buttons = Vec::new();
@@ -916,6 +926,21 @@ mod tests {
         assert!(key(gtk::gdk::Key::y, gtk::gdk::ModifierType::CONTROL_MASK));
         assert_eq!(spans(&session.body).len(), 3);
         assert!(session.flush());
+        // Selecting only the checkbox prefix toggles its formatting both ways.
+        session.body.set_text("- [ ] café");
+        while gtk::glib::MainContext::default().iteration(false) {}
+        let italic = vec![Span {
+            start: 0,
+            end: 6,
+            mark: Mark::Italic,
+        }];
+        session
+            .body
+            .select_range(&iter(&session.body, 0), &iter(&session.body, 6));
+        session.toggle_mark(Mark::Italic);
+        assert_eq!(spans(&session.body), italic);
+        session.toggle_mark(Mark::Italic);
+        assert!(spans(&session.body).is_empty());
         drop(db);
         drop(reopened);
         drop(view);
