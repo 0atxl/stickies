@@ -14,7 +14,7 @@ RECIPE_REVISION = "83aa1b54e6ffc3c97d2ca966426674b4b76770bc"
 # Stop on updates until the new upstream notices and recipe have been reviewed.
 SOURCES = {
     "gstreamer": ("gstreamer", "1.28.10-1", "041320e1889a998af84084546dbc4028d977727c4b9e247e67b6716dc0e597f8"),
-    "gst-plugins-base": ("gst-plugins-base", "1.28.10-1", "b8794b37bf24ab961444a32e4584d80718ef46f67172b5894a1cff472703520ab"),
+    "gst-plugins-base": ("gst-plugins-base", "1.28.10-1", "b8794b37bf24ab961444a32e4584d80718ef46f6172b5894a1cff472703520ab"),
     "gst-plugins-bad-libs": ("gst-plugins-bad", "1.28.10-2", "d1f977b31a955f2e4056bf76e4140aedb6514dd4ac6cf827677053b6778b37ae"),
 }
 
