@@ -4,6 +4,14 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Windows verification and main integration, December 16
+
+`scripts/prepare-windows-notices.py` now pins MSYS2 `MINGW-packages` commit `83aa1b54e6ffc3c97d2ca966426674b4b76770bc` with `gstreamer 1.28.10-1`, `gst-plugins-base 1.28.10-1`, and `gst-plugins-bad-libs 1.28.10-2`. All three upstream `.tar.xz` SHA-256 hashes match the PKGBUILDs, and all 12 original notice files are byte-identical to `1.28.9`.
+
+[Packages run 49741155424](https://github.com/0atxl/stickies/actions/runs/49741155424) at `8cfa677373a45b5d84478f3429cdb81d58cb0556` passed both Arch Linux x86_64 and Windows x86_64. `SHA256SUMS` passed locally and on the clean Windows 11 Pro VM. The owner verified the extracted Windows bundle on that VM. Launch, edge strip, taskbar suppression, pop-out collapse, detached resize, delete toast, tray, and capture exclusion worked, and screenshots omitted the private detached note. 150% display scaling remains unverified because Windows asked to sign out over RDP. Deletion started for the temporary Azure resource group `stickies-win-rg` afterward.
+
+[CI run 49746296972](https://github.com/0atxl/stickies/actions/runs/49746296972) at `8cfa677373a45b5d84478f3429cdb81d58cb0556` passed formatting, desktop-entry validation, all-target compilation, Clippy, 65 automated tests with 23 ignored, and the release build. No local tests ran. `codex/privacy-and-ui-fixes` fast-forward merges into `main`; `[skip ci]` on this documentation commit avoids a redundant CI rerun.
+
 ## Review remediation, December 16
 
 Five parallel GLM-5.4 `max` workers addressed the approved batch from the two-pass line-by-line audit. `migrations/004_annotations.sql` is now staged in Git so clean checkouts and Arch source archives include every `include_str!` target (`H1`).
