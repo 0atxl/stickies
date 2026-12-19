@@ -4,6 +4,10 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Apple Silicon prototype, December 19
+
+The owner approved a [single-note macOS prototype](../examples/macos-prototype/README.md) and a manual Mac-only option in Packages. A native AppKit panel handles hover and click. The shared GTK editor uses an in-memory database. The full Mac port stays outside the Linux and Windows release. The Mac build and interactive verification are pending. Verify focus, clicks outside the tab, editing and reopening on a Mac after separate test approval.
+
 ## Windows verification and main integration, December 16
 
 `scripts/prepare-windows-notices.py` now pins MSYS2 `MINGW-packages` commit `83aa1b54e6ffc3c97d2ca966426674b4b76770bc` with `gstreamer 1.28.10-1`, `gst-plugins-base 1.28.10-1`, and `gst-plugins-bad-libs 1.28.10-2`. All three upstream `.tar.xz` SHA-256 hashes match the PKGBUILDs, and all 12 original notice files are byte-identical to `1.28.9`.

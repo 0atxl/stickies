@@ -16,6 +16,8 @@ The helper verifies the artifact checksums and source recipe hash, writes GitHub
 
 ## Automated build artifacts
 
+For the separate Apple Silicon experiment, use the manual [macOS prototype build](../examples/macos-prototype/README.md). Selecting that option skips both release candidate jobs. The Mac artifact requires Homebrew on the destination Mac.
+
 The [Packages workflow](../.github/workflows/packages.yml) builds Arch x86_64 and Windows x86_64 from the same workflow commit on pushes to `main`, pull requests targeting `main`, and manual dispatch. In GitHub, open Actions, select Packages, select a successful run, then download the artifact for your OS. A pull-request build uses GitHub's proposed merge commit. Artifact names include the full commit SHA, and each artifact contains its matching application source and checksums. Both platform jobs must succeed before treating a run as a complete candidate.
 
 The Arch job uses a fresh `archlinux:base-devel` container, installs dependencies, then runs `makepkg --nocheck --nosign --log` as an unprivileged user through [ci-package-arch.sh](../scripts/ci-package-arch.sh). It collects the package, exact source archive, generated PKGBUILD, source/preparation records, actual BUILDINFO/PKGINFO, installed build-package inventory and verified SHA256SUMS. The Windows job uses the existing PowerShell packager with automated original-notice preparation.

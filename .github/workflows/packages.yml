@@ -6,12 +6,17 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      macos_prototype:
+        description: Build only the Apple Silicon prototype
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: packages-${{ github.event.pull_request.number || github.ref }}
+  group: packages-${{ github.event.pull_request.number || github.ref }}${{ inputs.macos_prototype && '-macos' || '' }}
   cancel-in-progress: true
 
 env:
@@ -19,6 +24,7 @@ env:
 
 jobs:
   arch:
+    if: ${{ !inputs.macos_prototype }}
     name: Arch Linux x86_64
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
@@ -50,6 +56,7 @@ jobs:
           retention-days: 30
 
   windows:
+    if: ${{ !inputs.macos_prototype }}
     name: Windows x86_64
     runs-on: windows-2025
     timeout-minutes: 60
@@ -112,3 +119,36 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  macos-prototype:
+    if: github.event_name == 'workflow_dispatch' && inputs.macos_prototype
+    name: macOS Apple Silicon prototype
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out the workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install native dependencies and Rust
+        run: |
+          brew install pkgconf gtk4 libadwaita librsvg adwaita-icon-theme
+          rustup toolchain install stable --profile minimal
+      - name: Build the prototype and archive matching sources
+        run: |
+          bash examples/macos-prototype/build.sh
+          git archive --format=zip --output=target/macos/stickies-macos-source.zip \
+            "$GITHUB_SHA" Cargo.toml Cargo.lock build.rs LICENSE README.md \
+            examples/macos-prototype src assets migrations
+          cd target/macos
+          shasum -a 256 *.zip > SHA256SUMS
+      - name: Upload prototype, source and checksums
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: stickies-macos-prototype-arm64-${{ github.sha }}
+          path: |
+            target/macos/*.zip
+            target/macos/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

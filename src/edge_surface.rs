@@ -75,17 +75,17 @@ pub fn init_dpi_awareness() {}
 #[cfg(target_os = "linux")]
 pub fn configure_display_dpi() {}
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn ui_scale() -> f64 {
     1.0
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn scale_px(px: i32) -> i32 {
     px
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn scale_css(css: &str) -> String {
     css.to_owned()
 }
