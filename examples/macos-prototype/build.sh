@@ -10,7 +10,7 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 export CARGO_TARGET_DIR="$PWD/target"
 export CARGO_PROFILE_DEV_DEBUG=0
 pkg-config --modversion gtk4 libadwaita-1 pango
-cargo +stable build --locked --example macos-prototype
+cargo +stable build --locked --example macos-prototype --config 'profile.dev.package.stickies.opt-level=2'
 
 out="$CARGO_TARGET_DIR/macos"
 app="$out/Stickies Edge Prototype.app"

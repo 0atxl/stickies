@@ -6,7 +6,13 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 ## Apple Silicon prototype, December 19
 
-The owner approved a [single-note macOS prototype](../examples/macos-prototype/README.md) and a manual Mac-only option in Packages. A native AppKit panel handles hover and click. The shared GTK editor uses an in-memory database. The full Mac port stays outside the Linux and Windows release. The Mac build and interactive verification are pending. Verify focus, clicks outside the tab, editing and reopening on a Mac after separate test approval.
+The owner approved a [single-note macOS prototype](../examples/macos-prototype/README.md) and a manual Mac-only option in Packages. A native AppKit panel handles hover and click. The shared GTK editor uses an in-memory database. The full Mac port stays outside the Linux and Windows release. The prototype built on Apple Silicon. On December 20 the Mac prototype began handling mouse presses and releases on the inline checkbox and close button in AppKit. A click triggers the existing GTK action when both events land on the same control.
+
+In one Grok Mac VM pass, TextEdit kept focus through launch and hover and received the typed marker. One click checked and struck through the item. One click closed the editor. The note reopened on one click with the item still checked. The editor appeared within about half a second.
+
+On December 21 the Mac prototype began requesting activation on tab mouse-down before presenting the editor. When Escape or the close button hides the window, the app asks the previous app to resume input unless the user switched elsewhere.
+
+In one Grok Mac VM keyboard pass, hover left typing in TextEdit. All three letters typed immediately after the tab click landed in the note. Escape hid the note and the next three letters reached TextEdit without a click. Title and body editing, selection, copy, paste, undo and reopening with edits intact passed. System Events reported TextEdit as frontmost throughout, so verify input by checking the text in both windows. This pass exercised Escape only for focus return.
 
 ## Windows verification and main integration, December 16
 

@@ -40,6 +40,7 @@ use std::{cell::RefCell, path::Path, rc::Rc};
 #[link(name = "Cocoa", kind = "framework")]
 #[link(name = "objc")]
 unsafe extern "C" {
+    fn stickies_prepare();
     fn stickies_set_note(window: *mut gtk::ffi::GtkWindow);
 }
 
@@ -57,6 +58,14 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         &gtk::gdk::Display::default().ok_or("No display")?,
         &provider,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+
+    let hit_area = gtk::CssProvider::new();
+    hit_area.load_from_data(".inline-check { margin-right: 0; padding: 2px 4px; }");
+    gtk::style_context_add_provider_for_display(
+        &gtk::gdk::Display::default().ok_or("No display")?,
+        &hit_area,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
     );
 
     let storage = Rc::new(storage::Storage::open(Path::new(":memory:"))?);
@@ -90,6 +99,7 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         .sync_create()
         .build();
     let weak = window.downgrade();
+    editor.close.add_css_class("prototype-close");
     editor.close.connect_clicked(move |_| {
         if let Some(window) = weak.upgrade() {
             window.close();
@@ -141,6 +151,11 @@ fn main() -> glib::ExitCode {
     if !cfg!(target_os = "macos") {
         eprintln!("The AppKit edge prototype requires macOS.");
         return glib::ExitCode::FAILURE;
+    }
+    // Install our NSApplication before GTK opens the display on the main thread.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        stickies_prepare();
     }
     glib::set_application_name("Stickies Edge Prototype");
     let application = gtk::Application::builder()
