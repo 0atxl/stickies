@@ -2,7 +2,11 @@
 
 This Apple Silicon prototype uses the shared compact editor and All Notes window. Hover at the right edge to reveal up to five recent notes, with pinned notes first. Click a tab to open or switch notes. The plus button and Command-N start a draft. Type a title or body to keep it. The magnifying glass focuses search in All Notes. The grid opens All Notes, where you can also manage archived notes or change settings.
 
-The first launch creates Scratch. The editor autosaves to `~/Library/Application Support/Stickies Prototype/notes.db`. Settings live beside it in `config.toml`. Only one instance can use this database at a time. Closing All Notes returns keyboard focus to an open edge editor. Escape dismisses an inline menu or selection first, then hides the editor. The close button hides it directly. Command-Q quits. Switching notes, closing and quitting flush pending edits and stop if saving fails.
+Choose **More → Pop out** in a docked note or **Pop out** in All Notes to open a separate window. Click that note’s tab to bring the same window forward. Drag the grip above the title to move it. Closing the window leaves the note in All Notes. Its tab opens it at the edge again.
+
+Drag the lower-left grip to resize a docked note. Its right edge stays next to the strip. Detached notes resize from the lower right. New windows start at 280 × 310 points. The size limits are 268 × 240 and 640 × 720, subject to available screen space. The docked editor remembers its size and vertical position beside the strip. Each detached note and All Notes remember their own size and position. macOS stores these frames in the prototype’s preferences. On launch only the strip appears. Open a window to restore its frame within the available screen area.
+
+The first launch creates Scratch. The editor autosaves to `~/Library/Application Support/Stickies Prototype/notes.db`. Settings live beside it in `config.toml`. Only one instance can use this database at a time. Closing All Notes returns keyboard focus to an open edge editor. Escape dismisses an inline menu or selection first. With neither open, Escape or the close button hides the docked editor or closes the detached window. Command-Q quits. Switching notes, closing and quitting flush pending edits and stop if saving fails.
 
 The initial theme is Playful with Wavy edges. The line and shadow follow the paper outline. Choose Clean under Settings → Edges for a lighter border. The AppKit window behind the note is transparent.
 
@@ -39,5 +43,8 @@ For a local build, install Xcode Command Line Tools, Rust stable via rustup, and
 4. With the editor open, open All Notes from the grid and close it. Type without another click. The text should land in the note. With no selection or menu open, press Escape once and type again. Check that TextEdit receives the letters.
 5. Create a second note with Command-N. Edit it, then use the tabs to switch between the two. Check both titles, body text, checklist states and formatting.
 6. With the editor active, press Command-Q immediately after editing. Relaunch and check both notes. Record the macOS version, display scale and commit with any failures.
+7. Resize the docked editor and check that its right edge stays fixed. Pop it out, move it and drag its lower-right grip to grow and shrink it. Check that the toolbar fits at the minimum size.
+8. Edit the detached note and pop out a second one from All Notes. Click the first note’s tab. Check that it brings the same window forward, then close it and reopen it from the strip. The edit should remain and the other window should stay open.
+9. With a detached note open and the edge editor hidden, click the grid once. Check that one All Notes window appears. Move and resize it. Quit with Command-Q, relaunch, then open the docked editor, the same detached note and All Notes. Compare their positions and sizes with the frames saved before quitting.
 
-The native strip uses the right edge of one screen and the Classic layout. Search opens in All Notes. The pop-out button there opens the selected note at the edge. Resize, detached windows, login integration and other strip layouts are outside this prototype.
+The native strip uses the right edge of one screen and the Classic layout. Search opens in All Notes. Login integration and other strip layouts remain outside this prototype.

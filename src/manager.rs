@@ -922,10 +922,6 @@ pub fn build_window(
     controls.bind_checklist(&body);
     let pin = controls.pin.clone();
     let popout = controls.popout.clone().unwrap();
-    if cfg!(target_os = "macos") {
-        popout.set_tooltip_text(Some("Open at the screen edge"));
-        popout.update_property(&[gtk::accessible::Property::Label("Open at the screen edge")]);
-    }
     let more = controls.more.clone();
     let archive = controls.archive.as_ref().unwrap().clone();
     let restore = controls.restore.as_ref().unwrap().clone();

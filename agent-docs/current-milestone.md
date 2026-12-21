@@ -4,6 +4,35 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Mac All Notes title clicks, December 21
+
+The Mac prototype now matches a press and release against the same All Notes list row, including its title and snippet. GTK handles selection and the existing save checks. Releasing outside the row cancels the click.
+
+The Grok Apple Silicon VM rebuilt the prototype with the local `panel.m` change. The four source checksums matched the Linux worktree. With no row selected, one click at the previous miss point (386, 354) on the Trip title highlighted Trip and showed its travel note. One click on the Today title at (393, 290) switched the highlight and preview to its checklist. Dragging from the Trip title to empty space at (420, 520) kept Today selected.
+
+## Mac grid click and window restoration, December 21
+
+The Mac prototype now handles the All Notes grid press in AppKit before GTK dispatch and brings the manager window forward. It saves window frames in macOS preferences, with one frame for the docked editor, one for All Notes and one per detached note ID. Startup shows only the strip. Opening a window restores its frame within the available screen area.
+
+The Grok Apple Silicon VM built the local changes on `9294053`. All four source files matched the Linux worktree by SHA-256. With Today detached, one click at (1269, 478) opened All Notes. The 800 ms and 3 s samples each showed one All Notes window. Command-Q exited the app. A fresh process showed only the strip. Each window matched its saved position and size when opened on the same 1280 × 800 display.
+
+| Window | Top left (x, y) | Size in points |
+| --- | --- | --- |
+| Docked editor | (914, 225) | 330 × 340 |
+| Today detached | (110, 104) | 350 × 350 |
+| Trip detached | (940, 420) | 310 × 290 |
+| All Notes | (330, 162) | 760 × 530 |
+
+The first click on the Trip title did not select the row. Clicking the row body selected it. The pass covered one restart and one display.
+
+## Detached Mac notes and resizing, December 21
+
+[CI passed for the Mac focus, checkbox and startup fixes](https://github.com/0atxl/stickies/actions/runs/50748813872) at `9294053`. The Grok Apple Silicon VM built the subsequent [detached note changes](../examples/macos-prototype/README.md) as a local patch on that commit. All four source files matched the Linux worktree by SHA-256.
+
+Dragging the docked editor’s lower-left grip grew it from 280 × 310 to 350 × 355 points. Its right edge stayed at x = 1244. Pop out in More detached Today and collapsed the strip. Dragging the top grip moved Today. Its lower-right grip grew the window to 360 × 360 and then stopped at 268 × 240 with the toolbar visible. Pop out in All Notes opened Trip alongside Today. Clicking Today’s tab brought the same window forward at the same size and position. Closing it left Trip open. Reopening Today from the strip showed the edit in the docked window.
+
+All Notes was absent from the window list 800 ms after the first grid click and visible after a second click. That build kept window sizes and positions only for the current session. The pass did not check the 640 × 720 maximum.
+
 ## Mac opening and keyboard focus, December 21
 
 Two local patches built on the Grok Apple Silicon Mac from `516f390`. The first pass confirmed that closing All Notes returned typing to the open editor. One Escape hid it and the next letters reached TextEdit without another click. Clicking one checkbox in the center and another three points above its square toggled only the intended rows. The caret stayed put. The editor now accepts up to five extra points vertically within the checkbox column.

@@ -1,4 +1,4 @@
-//! Persistent Mac notes in one reusable edge window.
+//! Persistent Mac notes in an edge editor and movable note windows.
 #![allow(dead_code)]
 
 #[path = "../../src/app.rs"]
@@ -50,7 +50,9 @@ use std::{
 #[link(name = "Cocoa", kind = "framework")]
 #[link(name = "objc")]
 unsafe extern "C" {
-    fn stickies_prepare();
+    fn stickies_prepare(min_width: i32, min_height: i32, max_width: i32, max_height: i32);
+    fn stickies_watch_detached(window: *mut gtk::ffi::GtkWindow, id: u64);
+    fn stickies_focus_window(window: *mut gtk::ffi::GtkWindow);
     fn stickies_set_tabs(data: *const u8, length: usize);
     fn stickies_watch_manager(window: *mut gtk::ffi::GtkWindow);
     fn stickies_set_note(window: *mut gtk::ffi::GtkWindow);
@@ -106,7 +108,7 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
     let window = gtk::ApplicationWindow::builder()
         .application(application)
         .decorated(false)
-        .resizable(false)
+        .resizable(true)
         .hide_on_close(true)
         .default_width(editor::WIDTH)
         .default_height(editor::HEIGHT)
@@ -117,6 +119,7 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         storage,
         window: window.clone(),
         current: RefCell::new(None),
+        detached: RefCell::new(HashMap::new()),
         manager: RefCell::new(None),
         sessions: RefCell::new(HashMap::new()),
         sort: Cell::new(storage::NoteSort::Recent),
@@ -138,7 +141,7 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
                 .borrow()
                 .as_ref()
                 .is_some_and(|e| book.storage.is_draft(e.id()).unwrap_or(false));
-            if draft && !book.detach() {
+            if draft && !book.release_docked() {
                 return glib::Propagation::Stop;
             }
         }
@@ -153,22 +156,8 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
             editor.body.grab_focus();
         }
     });
-    let keys = gtk::EventControllerKey::new();
-    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak = Rc::downgrade(&book);
-    keys.connect_key_pressed(move |_, key, _, _| {
-        if key == gtk::gdk::Key::Escape
-            && let Some(book) = weak.upgrade()
-        {
-            let editor = book.current.borrow().clone();
-            if let Some(editor) = editor {
-                editor.escape();
-            }
-            return glib::Propagation::Stop;
-        }
-        glib::Propagation::Proceed
-    });
-    window.add_controller(keys);
+    bind_escape(&window, move || weak.upgrade()?.current.borrow().clone());
 
     let new = gio::SimpleAction::new("new", None);
     let weak = Rc::downgrade(&book);
@@ -205,6 +194,11 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         if let Some(book) = weak.upgrade()
             && book.flush()
             && book
+                .detached
+                .borrow()
+                .values()
+                .all(|note| note.editor.flush())
+            && book
                 .manager
                 .borrow()
                 .as_ref()
@@ -234,10 +228,63 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         if let Some(editor) = book.current.take() {
             editor.stop();
         }
+        for note in book.detached.take().into_values() {
+            note.editor.stop();
+            note.window.destroy();
+        }
         window.destroy();
         let _ = lock.unlock();
     });
     Ok(())
+}
+
+fn bind_escape(
+    window: &gtk::ApplicationWindow,
+    editor: impl Fn() -> Option<Rc<editor::Editor>> + 'static,
+) {
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key == gtk::gdk::Key::Escape
+            && let Some(editor) = editor()
+        {
+            editor.escape();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    window.add_controller(keys);
+}
+
+fn bind_editor(window: &gtk::ApplicationWindow, editor: &editor::Editor) {
+    editor.controls.delete.set_visible(false);
+    editor.resize.add_css_class("prototype-resize");
+    editor
+        .title
+        .bind_property("text", window, "title")
+        .sync_create()
+        .build();
+    let weak = window.downgrade();
+    editor.close.add_css_class("prototype-close");
+    editor.close.connect_clicked(move |_| {
+        if let Some(window) = weak.upgrade() {
+            window.close();
+        }
+    });
+    window.set_child(Some(&editor.root));
+}
+
+fn present_note(window: &gtk::ApplicationWindow) {
+    window.present();
+    #[cfg(target_os = "macos")]
+    unsafe {
+        stickies_focus_window(window.upcast_ref::<gtk::Window>().as_ptr());
+    }
+}
+
+struct Detached {
+    window: gtk::ApplicationWindow,
+    editor: Rc<editor::Editor>,
 }
 
 struct Notebook {
@@ -245,6 +292,7 @@ struct Notebook {
     config: Rc<RefCell<config::Config>>,
     window: gtk::ApplicationWindow,
     current: RefCell<Option<Rc<editor::Editor>>>,
+    detached: RefCell<HashMap<NoteId, Detached>>,
     manager: RefCell<Option<manager::ManagerWindow>>,
     sessions: RefCell<HashMap<NoteId, Weak<NoteSession>>>,
     sort: Cell<storage::NoteSort>,
@@ -338,6 +386,18 @@ impl Notebook {
     }
 
     fn switch(self: &Rc<Self>, id: Option<NoteId>) {
+        if let Some(id) = id
+            && self.detached.borrow().contains_key(&id)
+        {
+            if self.window.is_visible() {
+                self.window.close();
+                if self.window.is_visible() {
+                    return; // A failed save kept the docked note open.
+                }
+            }
+            self.pop_out(id);
+            return;
+        }
         // Reopening the preloaded note needs no save, database query or strip rebuild.
         let reopening = self
             .current
@@ -359,7 +419,7 @@ impl Notebook {
                 return;
             }
         }
-        self.window.present();
+        present_note(&self.window);
         if !reopening {
             self.refresh_tabs();
         }
@@ -373,7 +433,7 @@ impl Notebook {
         }
     }
 
-    fn detach(&self) -> bool {
+    fn release_docked(&self) -> bool {
         if self
             .current
             .borrow()
@@ -391,7 +451,7 @@ impl Notebook {
         let Some(session) = self.session(id) else {
             return false;
         };
-        if !self.detach() {
+        if !self.release_docked() {
             return false;
         }
         let weak = self.window.downgrade();
@@ -402,26 +462,88 @@ impl Notebook {
                 window.close();
             }
         });
-        editor.resize.set_visible(false);
-        editor.controls.delete.set_visible(false);
+        editor.set_resize_edge(gtk::gdk::SurfaceEdge::SouthWest);
         if let Some(popout) = &editor.separate {
-            popout.set_visible(false);
+            let weak = Rc::downgrade(self);
+            popout.connect_clicked(move |_| {
+                if let Some(book) = weak.upgrade() {
+                    book.pop_out(id);
+                }
+            });
         }
-        editor
-            .title
-            .bind_property("text", &self.window, "title")
-            .sync_create()
-            .build();
-        let weak = self.window.downgrade();
-        editor.close.add_css_class("prototype-close");
-        editor.close.connect_clicked(move |_| {
-            if let Some(window) = weak.upgrade() {
-                window.close();
-            }
-        });
-        self.window.set_child(Some(&editor.root));
+        bind_editor(&self.window, &editor);
         self.current.replace(Some(editor));
         true
+    }
+
+    fn pop_out(self: &Rc<Self>, id: NoteId) {
+        if let Some(note) = self.detached.borrow().get(&id) {
+            present_note(&note.window);
+            note.editor.body.grab_focus();
+            return;
+        }
+        let Some(application) = self.window.application() else {
+            return;
+        };
+        let transferring = self.current.borrow().as_ref().is_some_and(|e| e.id() == id);
+        if transferring && !self.flush() {
+            return;
+        }
+        let Some(session) = self.session(id) else {
+            return;
+        };
+        // Attach the destination first so an empty draft survives the transfer.
+        let editor = editor::Editor::new(session, self.config.clone(), false, || {});
+        if transferring && !self.release_docked() {
+            editor.stop();
+            return;
+        }
+        let window = gtk::ApplicationWindow::builder()
+            .application(&application)
+            .decorated(false)
+            .default_width(editor::WIDTH)
+            .default_height(editor::HEIGHT)
+            .build();
+        window.add_css_class("note-window");
+        bind_editor(&window, &editor);
+        let weak = Rc::downgrade(&editor);
+        bind_escape(&window, move || weak.upgrade());
+        if let Some(new) = self.window.lookup_action("new") {
+            window.add_action(&new);
+        }
+        let weak = Rc::downgrade(self);
+        window.connect_close_request(move |_| {
+            if let Some(book) = weak.upgrade() {
+                if book
+                    .detached
+                    .borrow()
+                    .get(&id)
+                    .is_some_and(|note| !note.editor.stop())
+                {
+                    return glib::Propagation::Stop;
+                }
+                book.detached.borrow_mut().remove(&id);
+            }
+            glib::Propagation::Proceed
+        });
+        #[cfg(target_os = "macos")]
+        unsafe {
+            stickies_watch_detached(window.upcast_ref::<gtk::Window>().as_ptr(), id.value());
+        }
+        self.detached.borrow_mut().insert(
+            id,
+            Detached {
+                window: window.clone(),
+                editor: editor.clone(),
+            },
+        );
+        // Keep one note mapped throughout the handoff to preserve keyboard focus.
+        present_note(&window);
+        editor.body.grab_focus();
+        if transferring {
+            self.window.set_visible(false);
+            self.refresh_tabs();
+        }
     }
 
     fn show_manager(self: &Rc<Self>, search: bool) {
@@ -455,17 +577,27 @@ impl Notebook {
                             if matches!(
                                 change,
                                 manager::ManagerChange::Archive | manager::ManagerChange::Delete
-                            ) && book.current.borrow().as_ref().is_some_and(|e| e.id() == id)
-                                && book.detach()
-                            {
-                                book.window.set_visible(false);
+                            ) {
+                                if book.current.borrow().as_ref().is_some_and(|e| e.id() == id)
+                                    && book.release_docked()
+                                {
+                                    book.window.set_visible(false);
+                                }
+                                let window = book
+                                    .detached
+                                    .borrow()
+                                    .get(&id)
+                                    .map(|note| note.window.clone());
+                                if let Some(window) = window {
+                                    window.close();
+                                }
                             }
                             book.refresh_tabs();
                         }
                     }),
                     popout: Box::new(move |id| {
                         if let Some(book) = open.upgrade() {
-                            book.switch(Some(id));
+                            book.pop_out(id);
                         }
                     }),
                     settings: Rc::new(move |config| {
@@ -478,6 +610,9 @@ impl Notebook {
                         if let Some(editor) = book.current.borrow().as_ref() {
                             editor.refresh_appearance();
                             editor.activity();
+                        }
+                        for note in book.detached.borrow().values() {
+                            note.editor.refresh_appearance();
                         }
                         if let Some(manager) = book.manager.borrow().as_ref() {
                             manager.refresh_appearance();
@@ -517,6 +652,10 @@ impl Notebook {
         }
         if let Some(manager) = self.manager.borrow().as_ref() {
             manager.present();
+            #[cfg(target_os = "macos")]
+            unsafe {
+                stickies_focus_window(manager.window().upcast_ref::<gtk::Window>().as_ptr());
+            }
             if search {
                 manager.focus_search();
             }
@@ -532,7 +671,12 @@ fn main() -> glib::ExitCode {
     // Install our NSApplication before GTK opens the display on the main thread.
     #[cfg(target_os = "macos")]
     unsafe {
-        stickies_prepare();
+        stickies_prepare(
+            editor::MIN_WIDTH,
+            editor::MIN_HEIGHT,
+            editor::MAX_WIDTH,
+            editor::MAX_HEIGHT,
+        );
     }
     glib::set_application_name("Stickies Edge Prototype");
     let application = gtk::Application::builder()

@@ -199,8 +199,8 @@ impl Editor {
         let toast = adw::ToastOverlay::new();
         toast.set_child(Some(&sheet));
         root.set_child(Some(&toast));
-        if cfg!(target_os = "macos") && docked {
-            // Keep the edge editor fixed and let the title receive the first click.
+        if cfg!(target_os = "macos") {
+            // The title receives clicks directly. Detached notes have a separate drag grip.
             content.append(&header);
         } else {
             let window_handle = gtk::WindowHandle::new();
