@@ -48,6 +48,7 @@ use std::{
 
 #[cfg(target_os = "macos")]
 #[link(name = "Cocoa", kind = "framework")]
+#[link(name = "Carbon", kind = "framework")]
 #[link(name = "objc")]
 unsafe extern "C" {
     fn stickies_prepare(min_width: i32, min_height: i32, max_width: i32, max_height: i32);
@@ -178,12 +179,12 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         }
     });
     window.add_action(&open);
-    for name in ["search", "all"] {
+    for name in ["search", "all", "settings"] {
         let action = gio::SimpleAction::new(name, None);
         let weak = Rc::downgrade(&book);
         action.connect_activate(move |_, _| {
             if let Some(book) = weak.upgrade() {
-                book.show_manager(name == "search");
+                book.show_manager(name);
             }
         });
         window.add_action(&action);
@@ -546,7 +547,7 @@ impl Notebook {
         }
     }
 
-    fn show_manager(self: &Rc<Self>, search: bool) {
+    fn show_manager(self: &Rc<Self>, action: &str) {
         if !self.flush() {
             return;
         }
@@ -656,7 +657,8 @@ impl Notebook {
             unsafe {
                 stickies_focus_window(manager.window().upcast_ref::<gtk::Window>().as_ptr());
             }
-            if search {
+            manager.set_settings_visible(action == "settings");
+            if action == "search" {
                 manager.focus_search();
             }
         }

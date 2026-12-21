@@ -46,6 +46,7 @@ pub struct Callbacks {
 }
 struct ManagerUi {
     window: adw::ApplicationWindow,
+    drawer: adw::OverlaySplitView,
     settings_panel: crate::settings::Panel,
     storage: Rc<Storage>,
     callbacks: Callbacks,
@@ -105,6 +106,12 @@ impl ManagerWindow {
     pub fn refresh_appearance(&self) {
         self.0.settings_panel.refresh();
         self.0.sync_editor();
+    }
+    pub fn set_settings_visible(&self, visible: bool) {
+        if visible {
+            self.0.settings_panel.refresh();
+        }
+        self.0.drawer.set_show_sidebar(visible);
     }
     pub fn window(&self) -> &adw::ApplicationWindow {
         &self.0.window
@@ -1027,6 +1034,7 @@ pub fn build_window(
     });
     let ui = Rc::new(ManagerUi {
         window,
+        drawer,
         settings_panel: panel,
         storage,
         callbacks,
@@ -1143,14 +1151,11 @@ pub fn build_window(
             }
         });
     }
-    let weak = drawer.downgrade();
     let settings_ui = Rc::downgrade(&ui);
     settings.connect_clicked(move |_| {
         if let Some(ui) = settings_ui.upgrade() {
-            ui.settings_panel.refresh();
-        }
-        if let Some(d) = weak.upgrade() {
-            d.set_show_sidebar(!d.shows_sidebar());
+            let show = !ui.drawer.shows_sidebar();
+            ManagerWindow(ui).set_settings_visible(show);
         }
     });
     let weak = ui.window.downgrade();

@@ -4,6 +4,10 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Mac menu bar and global shortcut, December 21
+
+The [Mac prototype](../examples/macos-prototype/README.md) adds a menu bar icon for New Note, All Notes, Settings and Quit Stickies. Option-Command-N starts a draft while another app is active. The menu reports if macOS refuses the shortcut. Settings opens the existing All Notes drawer, and Quit uses the same save checks as Command-Q. The Grok Mac built and signed the app. The owner tried it on the VM and reported no obvious problems. Network lag made responsiveness difficult to judge.
+
 ## Mac All Notes title clicks, December 21
 
 The Mac prototype now matches a press and release against the same All Notes list row, including its title and snippet. GTK handles selection and the existing save checks. Releasing outside the row cancels the click.

@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #include <gtk/gtk.h>
 #include <gdk/macos/gdkmacos.h>
 
@@ -134,9 +135,25 @@ static void dragNote(GtkWidget *grip, GtkWidget *edge, NSRect start, NSPoint ori
     [window setFrame:frame display:NO];
 }
 
+static gboolean runCommand(gpointer data);
+static const EventHotKeyID newNoteKey = {'Stky', 1};
+
+static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void *context) {
+    EventHotKeyID key;
+    if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
+                          sizeof(key), NULL, &key) != noErr ||
+        key.signature != newNoteKey.signature || key.id != newNoteKey.id)
+        return eventNotHandledErr;
+    g_idle_add_full(G_PRIORITY_DEFAULT, runCommand, "new", NULL);
+    return noErr;
+}
+
 // GTK requests activation when opening its display. A passive launch must
 // not take the keyboard from the app under the pointer.
 @interface StickiesApplication : NSApplication {
+    NSStatusItem *statusItem;
+    EventHotKeyRef hotKey;
+    EventHandlerRef hotKeyHandler;
     GtkWidget *pressed;
     BOOL dragging;
     BOOL gridPressed;
@@ -147,6 +164,8 @@ static void dragNote(GtkWidget *grip, GtkWidget *edge, NSRect start, NSPoint ori
 @property(nonatomic) BOOL editingRequested;
 @property(nonatomic) BOOL preparing;
 @property(nonatomic, strong) NSRunningApplication *previousApp;
+- (void)installMenu;
+- (void)removeMenu;
 - (void)rememberFrontmostApp;
 @end
 
@@ -193,6 +212,54 @@ static void dragNote(GtkWidget *grip, GtkWidget *edge, NSRect start, NSPoint ori
         return nil;
     }
     return event;
+}
+
+- (void)chooseCommand:(NSMenuItem *)item {
+    // Let AppKit finish tracking the menu before GTK presents a window.
+    g_idle_add_full(G_PRIORITY_DEFAULT, runCommand, g_strdup([item.representedObject UTF8String]), g_free);
+}
+
+- (void)installMenu {
+    EventTypeSpec press = {kEventClassKeyboard, kEventHotKeyPressed};
+    OSStatus result = InstallApplicationEventHandler(hotKeyPressed, 1, &press, NULL, &hotKeyHandler);
+    if (result == noErr)
+        result = RegisterEventHotKey(kVK_ANSI_N, cmdKey | optionKey, newNoteKey,
+                                     GetApplicationEventTarget(), 0, &hotKey);
+
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Stickies"];
+    NSMenuItem *create = [menu addItemWithTitle:@"New Note" action:@selector(chooseCommand:)
+                                  keyEquivalent:result == noErr ? @"n" : @""];
+    create.target = self;
+    create.representedObject = @"new";
+    create.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    if (result != noErr) {
+        NSLog(@"Stickies could not register Option-Command-N (%d)", (int)result);
+        [menu addItemWithTitle:@"⌥⌘N unavailable" action:NULL keyEquivalent:@""];
+    }
+    NSMenuItem *all = [menu addItemWithTitle:@"All Notes" action:@selector(chooseCommand:) keyEquivalent:@""];
+    all.target = self;
+    all.representedObject = @"all";
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *settings = [menu addItemWithTitle:@"Settings…" action:@selector(chooseCommand:) keyEquivalent:@""];
+    settings.target = self;
+    settings.representedObject = @"settings";
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *quit = [menu addItemWithTitle:@"Quit Stickies" action:@selector(chooseCommand:) keyEquivalent:@"q"];
+    quit.target = self;
+    quit.representedObject = @"quit";
+
+    statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+    statusItem.button.image = [NSImage imageWithSystemSymbolName:@"note.text"
+                                       accessibilityDescription:@"Stickies"];
+    statusItem.button.toolTip = @"Stickies";
+    statusItem.menu = menu;
+}
+
+- (void)removeMenu {
+    if (hotKey) UnregisterEventHotKey(hotKey);
+    if (hotKeyHandler) RemoveEventHandler(hotKeyHandler);
+    [NSStatusBar.systemStatusBar removeStatusItem:statusItem];
+    statusItem = nil;
 }
 
 - (void)setNote:(GtkWidget *)note {
@@ -266,6 +333,28 @@ static void firstPaint(GdkFrameClock *clock, GtkWidget *note) {
     g_idle_add_full(G_PRIORITY_DEFAULT, finishPreparation, g_object_ref(note), g_object_unref);
 }
 
+static void activateNoteAction(const char *name, GVariant *parameter) {
+    StickiesApplication *app = (StickiesApplication *)NSApp;
+    if (!app.note) return;
+    [app rememberFrontmostApp];
+    finishPreparation(app.note);
+    app.editingRequested = YES;
+    [app activate];
+    g_action_group_activate_action(G_ACTION_GROUP(app.note), name, parameter);
+}
+
+static gboolean runCommand(gpointer data) {
+    StickiesApplication *app = (StickiesApplication *)NSApp;
+    if (!app.note) return G_SOURCE_REMOVE;
+    if (g_str_equal(data, "quit")) {
+        GtkApplication *application = gtk_window_get_application(GTK_WINDOW(app.note));
+        if (application) g_action_group_activate_action(G_ACTION_GROUP(application), "quit", NULL);
+    } else {
+        activateNoteAction(data, NULL);
+    }
+    return G_SOURCE_REMOVE;
+}
+
 @implementation StickiesStrip
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
@@ -332,21 +421,14 @@ static void firstPaint(GdkFrameClock *clock, GtkWidget *note) {
 
 - (void)activateItem:(NSInteger)item {
     if (item < 0) return;
-    StickiesApplication *app = (StickiesApplication *)NSApp;
-    if (!app.note) return;
-    [app rememberFrontmostApp];
-    finishPreparation(app.note);
-    app.editingRequested = YES;
-    [app activate];
     // Dispatch on mouse-down so the editor can accept the very next key.
     NSInteger tool = item - (NSInteger)self.tabs.count;
     if (tool < 0) {
         NSNumber *noteID = self.tabs[item][@"id"];
-        g_action_group_activate_action(G_ACTION_GROUP(app.note), "open",
-                                       g_variant_new_uint64(noteID.unsignedLongLongValue));
+        activateNoteAction("open", g_variant_new_uint64(noteID.unsignedLongLongValue));
     } else {
         const char *actions[] = {"new", "search", "all"};
-        g_action_group_activate_action(G_ACTION_GROUP(app.note), actions[tool], NULL);
+        activateNoteAction(actions[tool], NULL);
     }
 }
 
@@ -634,6 +716,7 @@ void stickies_set_note(GtkWindow *note) {
                     if (gtk_widget_get_mapped(w->data)) saveFrame(w->data, NULL);
             }
         }
+        [app removeMenu];
         app.note = NULL;
         [panel orderOut:nil];
         panel = nil;
@@ -663,6 +746,7 @@ void stickies_set_note(GtkWindow *note) {
         owner:strip userInfo:nil]];
     panel.contentView = strip;
     [panel orderFrontRegardless];
+    [app installMenu];
 
     GtkWidget *editor = GTK_WIDGET(note);
     GdkFrameClock *clock = gtk_widget_get_frame_clock(editor);
