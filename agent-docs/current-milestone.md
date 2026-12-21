@@ -1,8 +1,12 @@
 # Current milestone
 
-The active milestone is reliability, Wayland verification and release finishing for Stickies. The December 15 design decisions below supersede the older Classic and Playful notes.
+The active milestone is reliability, Wayland verification and release finishing for Stickies. The December 17 settings and strip choices supersede the December 15 layout defaults.
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
+
+## Persistent Mac notes, December 21
+
+The [Mac prototype](../examples/macos-prototype/README.md) uses the shared compact editor, inline controls and All Notes window. A native right-edge strip opens recent notes, starts drafts and opens All Notes or its search field. Notes and settings stay in a separate Application Support directory. The Mac window leaves the outer corners transparent so only the shared paper renderer draws the outline. The earlier VM results below cover the single-note checkpoint at `8ce67dd`.
 
 ## Apple Silicon prototype, December 19
 
@@ -13,6 +17,27 @@ In one Grok Mac VM pass, TextEdit kept focus through launch and hover and receiv
 On December 21 the Mac prototype began requesting activation on tab mouse-down before presenting the editor. When Escape or the close button hides the window, the app asks the previous app to resume input unless the user switched elsewhere.
 
 In one Grok Mac VM keyboard pass, hover left typing in TextEdit. All three letters typed immediately after the tab click landed in the note. Escape hid the note and the next three letters reached TextEdit without a click. Title and body editing, selection, copy, paste, undo and reopening with edits intact passed. System Events reported TextEdit as frontmost throughout, so verify input by checking the text in both windows. This pass exercised Escape only for focus return.
+
+## Minimum note size and font controls, December 19
+
+Paper and Notebook keep their writing margins while the centered footer has room for its 228 × 34 layout at the 268 × 240 minimum. The swatch outlines and All Notes icon padding no longer add to the requested size. The font button shows Theme in the inherited typeface and names the family in its tooltip and accessible label. Choosing a named font still keeps it across theme changes.
+
+The existing Wayland check now uses the editor minimum, checks the footer against its requested size and the writing area, and checks that opening More keeps the footer in place. It has not been run. Verify the minimum size, both color pages and the distinction between Theme and an explicit font in a disposable profile.
+
+## Settings restoration, strip redesign, pop-out collapse, and inline pill menus, December 17
+
+Executed in four gated stages following the approved mockups:
+
+- Stage 1 restored `TabLayout` (`Classic` default, `Stacked`, keeping `adjacent`/`overlapping` aliases), set `MarkerStyle::Bar` as default, stopped stripping `tab_layout` on load, and restored Settings rows for `Tabs` (`Classic` | `Stacked`), `Marker` (`Bar` | `Tag`), and Playful-only `Edges` (`Clean` | `Wavy`). Fixed pop-out collapse by scoping hover reveal to `strip_root`, adding `suppress_reveal_until_settled` until collapse settles, closing docked notes without bouncing through `reveal()` in `open_separate`, and collapsing the strip when `open_docked` focuses an already-detached window.
+- Stage 2 restored `Classic` geometry (`28 px` depth, `88 px` max vertical length, `4 px` gap, `6 px` edge extension and hover slide-out, `5 px` active-tab pull-out toward the docked note) alongside `Stacked`, refined `Bar` (`4 × 48 px`) and `Tag` (`16 px` pill, `6 px` dots), scoped pastel tab fills to `.edge-playful`, styled all six theme appearances across four edges without stripping `.current-note` borders, accents, or shadows, tightened the docked gap to `6 px`, and removed the docked-note curved bridge (Quick Search retains its arrow). Gated `Editor::id` with `#[cfg(test)]`.
+- Stage 3 replaced the floating footer popovers (`color`, `font`, `more`) with compact `34 px` inline `gtk::Stack` pages inside `.note-footer` (`8+8` swatches with `+` toggle, live `font_cycle` + `S | M | L`, live `pattern_cycle` + list/copy/pop-out or archive/restore/Windows detached capture-exclusion toggle/delete, plus `selection`), guarded `SelectionTools` against resetting inline pages on non-selection cursor moves, converted All Notes Sort to a 1-click `Recent`/`Title` toggle button, and gated `SelectionTools::row` with `#[cfg(test)]`.
+- Stage 4 cleared stale `current-note` tab classes in `place_edge` when no note is docked, fixed the remaining `TAB_GAP` reference in the `edge.rs` hover test, and updated docs.
+- Follow-up polish (December 17) scaled the edge strip down ~20% (`22 px` depth, `9 px` uppercase titles at `0.04em`, `22 × 22 px` utility buttons with `13 px` icons, `72/84 px` vertical caps, `64..90 px` horizontal width clamp, `3 px` Classic gap / `-6 px` Stacked overlap, `4 px` Classic pull-out, `22 px` reveal slide, `18 px` end inset, smaller theme radii/accents/shadows), polished both idle markers (`3 × 36 px` inset `Bar` with translucent fill and `1 px` dark hairline rim; `13 px` `Tag` with `8 px`/`5 px` free corners, `5 px` borderless dots with `.edge-result-color` ring overrides, and theme chrome including Playful Wavy), and locked `.note-footer` to a fixed `228 × 34 px` homogeneous `gtk::Stack` capsule with right-pinned `×` back buttons, a fixed `94 px` `font_cycle` button, `17 px` swatches, and `26 × 26 px` `more` action buttons.
+- Staged refinement pass (December 17) replaced `.dot-capsule` with a Cairo-drawn `15 px` outward-flared (concave-shoulder) tab flush with all four screen edges (`marker_bg` overlay with theme-matched fill, open outer border, and shadow; `5 px` dots with `5 px` spacing), oversampled SVG icon masks using the Cairo CTM scale with a `2x` minimum, bumped strip titles back to `10 px` (`lh = 13 px`) for legibility, deepened Playful fills with Lovable's `Purple` accent `(143, 111, 214)` while replacing the heavy tab sheen with `160deg` `14%` white and lowering Playful Clean note white blend to `8%`, tightened `.editor-card` padding, and shrank default individual notes to `280 × 310` logical pixels (`268 × 240` minimum).
+- Corner radii matched to Lovable's `--radius: 0.75rem` (`12 px`) scale (December 17): strip tabs and utility capsules now use `16 px` (Playful Clean), `12 px` (Playful Wavy), `10 px` (Paper, Minimal Light/Dark), and `8 px` (Notebook); Minimal note cards use `20 px` (`rounded-2xl`) and Quick Search uses `12 px`.
+- Morphing pill icons (December 17): `pattern_cycle` interpolates six round-cap Cairo strokes across `Plain`, `Dots`, `Grid`, and `Ruled`, `color_expand` rotates `+` `45°` into `×`, and both `font_cycle` and `pattern_cycle` spin their dual-arc cue `180°` on click (`180 ms`, respecting GTK animation settings).
+
+`cargo fmt --all -- --check`, `git diff --check`, `cargo check --locked --offline --all-targets`, and `cargo clippy --locked --offline --bin stickies -- -D warnings` passed with zero warnings. No automated tests, manual app sessions, commits, or pushes ran. Suggested focused checks: `cargo test --locked --offline`, popping out a docked note, clicking a tab for an already-detached note, switching `Classic`/`Stacked`, `Bar`/`Tag`, and Playful `Clean`/`Wavy` across four edges and all six themes, checking inline pill pages and `Escape`/outside-click dismissal at `300 px` minimum note width, All Notes Sort toggle, and Windows detached capture exclusion inside `more`.
 
 ## Windows verification and main integration, December 16
 

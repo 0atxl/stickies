@@ -66,9 +66,19 @@ pub enum Shape {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum MarkerStyle {
+pub enum TabLayout {
     #[default]
+    #[serde(alias = "adjacent")]
+    Classic,
+    #[serde(alias = "overlapping")]
+    Stacked,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkerStyle {
     Dots,
+    #[default]
     Bar,
 }
 
@@ -156,6 +166,7 @@ pub struct Config {
     #[serde(skip_serializing)]
     pub paper: Paper,
     pub shape: Shape,
+    pub tab_layout: TabLayout,
     pub marker_style: MarkerStyle,
     pub visible_notes: usize,
     pub inactivity_seconds: u64,
@@ -180,7 +191,8 @@ impl Default for Config {
             legacy_font_size: None,
             paper: Paper::Plain,
             shape: Shape::Ticket,
-            marker_style: MarkerStyle::Dots,
+            tab_layout: TabLayout::Classic,
+            marker_style: MarkerStyle::Bar,
             visible_notes: 4,
             inactivity_seconds: 120,
             reduced_motion: false,
@@ -212,19 +224,6 @@ impl Config {
             preferences.contains_key("paper"),
         ];
         let removed = preferences.remove("white_paper").is_some();
-        // Both old tab layouts now use the same stack.
-        let removed_layout = match preferences.remove("tab_layout") {
-            None => false,
-            Some(value)
-                if matches!(
-                    value.as_str(),
-                    Some("classic" | "stacked" | "adjacent" | "overlapping")
-                ) =>
-            {
-                true
-            }
-            Some(_) => return Err(ConfigError::InvalidValue("unknown tab layout")),
-        };
         // Accept configurations saved while the alternate footer was available.
         let removed_footer = preferences.remove("footer_style").is_some();
         let mut config: Self = preferences.try_into()?;
@@ -237,9 +236,7 @@ impl Config {
             config.inactivity_seconds = Self::default().inactivity_seconds;
         }
         config.validate()?;
-        if (removed || removed_footer || removed_layout)
-            && !legacy_note_defaults.into_iter().any(|present| present)
-        {
+        if (removed || removed_footer) && !legacy_note_defaults.into_iter().any(|present| present) {
             // The preferences above already parsed and validated, so a failed
             // cleanup rewrite must not discard them or block saving settings.
             if let Err(error) = config.save(path) {
@@ -391,6 +388,7 @@ mod tests {
             font: Font::Theme,
             paper: Paper::Plain,
             shape: Shape::Ticket,
+            tab_layout: TabLayout::Stacked,
             marker_style: MarkerStyle::Dots,
             visible_notes: 4,
             inactivity_seconds: 60,
@@ -445,8 +443,9 @@ mod tests {
         assert!(!config.hide_in_dnd);
         let saved = fs::read_to_string(&path).unwrap();
         assert!(!saved.contains("white_paper"));
+        assert_eq!(config.tab_layout, TabLayout::Classic);
         assert_eq!(config.marker_style, MarkerStyle::Dots);
-        assert!(!saved.contains("tab_layout"));
+        assert!(saved.contains("tab_layout"));
         assert!(saved.contains("marker_style"));
         assert_eq!(Config::load(&path).unwrap(), config);
         fs::remove_dir_all(directory).unwrap();

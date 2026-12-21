@@ -363,9 +363,10 @@ pub fn bind_emoji_placement(
     title: &gtk::Entry,
     body: &gtk::TextView,
     sheet: &gtk::Overlay,
-    footer: &[gtk::Popover],
+    dismiss: impl Fn() + 'static,
     position: impl Fn() -> gtk::PositionType + 'static,
 ) {
+    let dismiss: Rc<dyn Fn()> = Rc::new(dismiss);
     let position: Rc<dyn Fn() -> gtk::PositionType> = Rc::new(position);
     let mut sources = vec![body.clone().upcast::<gtk::Widget>()];
     if let Some(text) = title
@@ -377,7 +378,7 @@ pub fn bind_emoji_placement(
     for source in sources {
         let sheet = sheet.downgrade();
         let source_weak = source.downgrade();
-        let footer: Vec<_> = footer.iter().map(|p| p.downgrade()).collect();
+        let dismiss = dismiss.clone();
         let position = position.clone();
         observe_text_popovers(&source, move |child| {
             let Some(chooser) = child.downcast_ref::<gtk::EmojiChooser>() else {
@@ -446,7 +447,7 @@ pub fn bind_emoji_placement(
             });
             let sheet = sheet.clone();
             let source = source_weak.clone();
-            let footer = footer.clone();
+            let dismiss = dismiss.clone();
             let position = position.clone();
             chooser.connect_show(move |chooser| {
                 let (Some(sheet), Some(source)) = (sheet.upgrade(), source.upgrade()) else {
@@ -460,11 +461,7 @@ pub fn bind_emoji_placement(
                     }
                     child = widget.next_sibling();
                 }
-                for panel in &footer {
-                    if let Some(panel) = panel.upgrade() {
-                        panel.popdown();
-                    }
-                }
+                dismiss();
                 let Some(bounds) = sheet.compute_bounds(&source) else {
                     return;
                 };
@@ -669,6 +666,7 @@ pub fn copy_selection(body: &gtk::TextView) -> Option<(gtk::TextIter, gtk::TextI
 
 /// A fixed footer page follows the current buffer's selection, without a popup.
 pub struct SelectionTools {
+    #[cfg(test)]
     pub row: gtk::Box,
     view: gtk::glib::WeakRef<gtk::TextView>,
 }
@@ -677,15 +675,15 @@ impl SelectionTools {
         view: &gtk::TextView,
         pages: &gtk::Stack,
         session: impl Fn() -> Option<Rc<NoteSession>> + 'static,
-        footer: &[gtk::Popover],
     ) -> Self {
         let session: SessionGetter = Rc::new(session);
         let row = gtk::Box::new(
             gtk::Orientation::Horizontal,
-            crate::edge_surface::scale_px(4),
+            crate::edge_surface::scale_px(3),
         );
         row.add_css_class("selection-tools");
         row.set_halign(gtk::Align::Center);
+        row.set_valign(gtk::Align::Center);
         let mut buttons = Vec::new();
         for (mark, label, tooltip) in [
             (Mark::Bold, "B", "Bold"),
@@ -736,7 +734,6 @@ impl SelectionTools {
         pages.add_named(&row, Some("selection"));
         let weak_view = view.downgrade();
         let weak_pages = pages.downgrade();
-        let panels: Vec<_> = footer.iter().map(|p| p.downgrade()).collect();
         let update: Rc<dyn Fn()> = Rc::new(move || {
             let (Some(view), Some(pages)) = (weak_view.upgrade(), weak_pages.upgrade()) else {
                 return;
@@ -748,17 +745,11 @@ impl SelectionTools {
                 }
             }
             if selected {
-                for panel in &panels {
-                    if let Some(panel) = panel.upgrade()
-                        && panel.is_visible()
-                    {
-                        panel.popdown();
-                    }
+                if pages.visible_child_name().as_deref() != Some("selection") {
+                    pages.set_visible_child_name("selection");
                 }
-            }
-            let name = if selected { "selection" } else { "settings" };
-            if pages.visible_child_name().as_deref() != Some(name) {
-                pages.set_visible_child_name(name);
+            } else if pages.visible_child_name().as_deref() == Some("selection") {
+                pages.set_visible_child_name("settings");
             }
         });
         let handler = Rc::new(std::cell::RefCell::new(
@@ -805,6 +796,7 @@ impl SelectionTools {
         let refresh = update.clone();
         view.connect_editable_notify(move |_| refresh());
         Self {
+            #[cfg(test)]
             row,
             view: view.downgrade(),
         }

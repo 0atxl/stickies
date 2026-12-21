@@ -8,8 +8,8 @@ static NSWindow *nativeWindow(GtkWidget *note) {
     return (__bridge NSWindow *)gdk_macos_surface_get_native_window(GDK_MACOS_SURFACE(surface));
 }
 
-// GTK can drop the first press on an inactive window. Match only the
-// two controls in this prototype using the current GTK layout.
+// GTK can drop the first press on an inactive window. Match the current
+// layout so typing, selection and drags still go through GTK.
 static GtkWidget *controlAt(GtkWidget *note, NSEvent *event) {
     if (!note || !gtk_widget_get_mapped(note)) return NULL;
     NSWindow *window = nativeWindow(note);
@@ -21,8 +21,12 @@ static GtkWidget *controlAt(GtkWidget *note, NSEvent *event) {
         if (!gtk_widget_is_sensitive(hit)) return NULL;
         if (GTK_IS_CHECK_BUTTON(hit) && gtk_widget_has_css_class(hit, "inline-check"))
             return hit;
-        if (GTK_IS_BUTTON(hit) && gtk_widget_has_css_class(hit, "prototype-close"))
-            return hit;
+        if (GTK_IS_BUTTON(hit)) {
+            if (gtk_widget_has_css_class(hit, "prototype-close")) return hit;
+            for (GtkWidget *parent = gtk_widget_get_parent(hit); parent;
+                 parent = gtk_widget_get_parent(parent))
+                if (gtk_widget_has_css_class(parent, "note-footer")) return hit;
+        }
     }
     return NULL;
 }
@@ -106,103 +110,231 @@ void stickies_prepare(void) {
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
-// Keep the actual window as small as the hit area. Hover never presents GTK.
-static NSRect edgeFrame(BOOL expanded) {
+// Keep the window as small as the idle hit area until the strip is revealed.
+static const CGFloat tabPitch = 75, tabHeight = 72, depth = 22, stripWidth = 30;
+static NSRect edgeFrame(BOOL expanded, NSUInteger count) {
     NSRect screen = NSScreen.screens.firstObject.visibleFrame;
-    NSSize size = expanded ? NSMakeSize(28, 96) : NSMakeSize(8, 44);
+    NSSize size = expanded ? NSMakeSize(stripWidth, count * tabPitch + 3 * depth + 10)
+                           : NSMakeSize(11, 44);
     return NSMakeRect(NSMaxX(screen) - size.width, floor(NSMidY(screen) - size.height / 2),
                       size.width, size.height);
 }
 
-@interface StickiesTab : NSButton
-@property(nonatomic, assign) GtkWindow *note;
+@interface StickiesStrip : NSView
+@property(nonatomic, copy) NSDictionary *model;
 @property(nonatomic) BOOL expanded;
+@property(nonatomic) NSInteger hovered;
+- (void)reveal:(BOOL)expanded;
 @end
 
-@implementation StickiesTab
+static EdgePanel *panel;
+static StickiesStrip *strip;
+
+@implementation StickiesStrip
+- (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (BOOL)acceptsFirstResponder { return NO; }
+- (NSArray *)tabs { return self.model[@"tabs"]; }
+- (BOOL)editing {
+    GtkWidget *note = ((StickiesApplication *)NSApp).note;
+    return note && gtk_widget_get_mapped(note);
+}
+
+- (void)reveal:(BOOL)expanded {
+    BOOL opening = expanded && !self.expanded;
+    self.expanded = expanded;
+    self.hovered = -1;
+    NSRect frame = edgeFrame(expanded, self.tabs.count);
+    [self.window setFrame:frame display:YES];
+    if (opening && [self.model[@"motion"] boolValue] &&
+        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        self.alphaValue = 0.35;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+            context.duration = 0.12;
+            [[self animator] setAlphaValue:1.0];
+        } completionHandler:nil];
+    }
+    self.needsDisplay = YES;
+}
+
+- (NSInteger)itemAt:(NSEvent *)event {
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    CGFloat y = point.y - 4;
+    CGFloat tools = self.tabs.count * tabPitch;
+    if (y < 0 || y >= tools + 3 * depth || point.x < 2) return -1;
+    if (y >= tools) return self.tabs.count + (NSInteger)((y - tools) / depth);
+    NSInteger index = (NSInteger)(y / tabPitch);
+    return y - index * tabPitch < tabHeight ? index : -1;
+}
 
 - (void)mouseEntered:(NSEvent *)event {
-    if (self.expanded) return;
-    // An activating click may switch apps before mouseDown reaches the tab.
-    if (!gtk_widget_get_mapped(GTK_WIDGET(self.note)))
-        [(StickiesApplication *)NSApp rememberFrontmostApp];
-    self.expanded = YES;
-    const char *title = gtk_window_get_title(self.note);
-    self.title = title && *title ? [NSString stringWithUTF8String:title] : @"Untitled";
-    [self.window setFrame:edgeFrame(YES) display:YES];
+    if (!self.editing) [(StickiesApplication *)NSApp rememberFrontmostApp];
+    if (!self.expanded && [self.model[@"hover"] boolValue]) [self reveal:YES];
 }
-
-- (void)mouseExited:(NSEvent *)event {
-    if (!self.expanded || NSPointInRect(NSEvent.mouseLocation, self.window.frame)) return;
-    self.expanded = NO;
-    [self.window setFrame:edgeFrame(NO) display:YES];
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-    if (!self.expanded) {
-        [[NSColor colorWithWhite:0.37 alpha:0.8] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 2, 4)
-                                         xRadius:2 yRadius:2] fill];
-        return;
+- (void)mouseMoved:(NSEvent *)event {
+    if (!self.expanded) return;
+    NSInteger item = [self itemAt:event];
+    if (self.hovered != item) {
+        self.hovered = item;
+        self.needsDisplay = YES;
     }
-    [[NSColor colorWithSRGBRed:1 green:0.91 blue:0.62 alpha:1] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0, 1)
-                                     xRadius:9 yRadius:9] fill];
-    [NSGraphicsContext saveGraphicsState];
-    NSAffineTransform *turn = [NSAffineTransform transform];
-    [turn translateXBy:NSWidth(self.bounds) yBy:0];
-    [turn rotateByDegrees:90];
-    [turn concat];
-    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
-    style.alignment = NSTextAlignmentCenter;
-    style.lineBreakMode = NSLineBreakByTruncatingTail;
-    [self.title drawInRect:NSMakeRect(6, 6, NSHeight(self.bounds) - 12, 16)
-            withAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
-                             NSForegroundColorAttributeName: NSColor.blackColor,
-                             NSParagraphStyleAttributeName: style}];
-    [NSGraphicsContext restoreGraphicsState];
+}
+- (void)mouseExited:(NSEvent *)event {
+    if (NSPointInRect(NSEvent.mouseLocation, self.window.frame)) return;
+    self.hovered = -1;
+    if (self.expanded && !self.editing) [self reveal:NO];
+    self.needsDisplay = YES;
 }
 
 - (void)mouseDown:(NSEvent *)event {
-    // Avoid a button tracking loop while the first keystrokes arrive.
-    [self openNote:self];
-}
-
-- (void)openNote:(id)sender {
+    if (!self.expanded) {
+        [self reveal:YES];
+        return;
+    }
+    NSInteger item = [self itemAt:event];
+    if (item < 0) return;
     StickiesApplication *app = (StickiesApplication *)NSApp;
+    if (!app.note) return;
     [app rememberFrontmostApp];
     app.editingRequested = YES;
     [app activate];
-    gtk_window_present(self.note);
-    [nativeWindow(GTK_WIDGET(self.note)) makeKeyAndOrderFront:nil];
+    // Dispatch on mouse-down so the editor can accept the very next key.
+    NSInteger tool = item - (NSInteger)self.tabs.count;
+    if (tool < 0) {
+        NSNumber *noteID = self.tabs[item][@"id"];
+        g_action_group_activate_action(G_ACTION_GROUP(app.note), "open",
+                                       g_variant_new_uint64(noteID.unsignedLongLongValue));
+    } else {
+        const char *actions[] = {"new", "search", "all"};
+        g_action_group_activate_action(G_ACTION_GROUP(app.note), actions[tool], NULL);
+    }
+    if (tool <= 0 && self.editing)
+        [nativeWindow(app.note) makeKeyAndOrderFront:nil];
+}
+
+- (void)drawTicket:(NSRect)rect color:(NSColor *)color ink:(NSColor *)ink {
+    // Extend past the screen to keep the two attached corners square.
+    rect.size.width += 16;
+    BOOL wavy = [self.model[@"wavy"] boolValue];
+    CGFloat radius = wavy ? 12 : 16;
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius];
+    [NSGraphicsContext saveGraphicsState];
+    NSShadow *shadow = [NSShadow new];
+    shadow.shadowOffset = NSMakeSize(-2, -2);
+    shadow.shadowColor = [ink colorWithAlphaComponent:wavy ? 0.64 : 0.22];
+    shadow.shadowBlurRadius = wavy ? 0 : 5;
+    [shadow set];
+    [color setFill];
+    [path fill];
+    [NSGraphicsContext restoreGraphicsState];
+    if (wavy) {
+        [ink setStroke];
+        path.lineWidth = 1.5;
+        [path stroke];
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    NSColor *ink = [NSColor colorWithSRGBRed:0.125 green:0.161 blue:0.137 alpha:1];
+    if (!self.expanded) {
+        NSBezierPath *bar = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(5, 4, 3, 36)
+                                                           xRadius:1.5 yRadius:1.5];
+        [[NSColor colorWithWhite:1 alpha:0.86] setFill];
+        [bar fill];
+        [[ink colorWithAlphaComponent:0.30] setStroke];
+        [bar stroke];
+        return;
+    }
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.alignment = NSTextAlignmentCenter;
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSFont *font = [NSFont fontWithName:@"Inter-SemiBold" size:10] ?:
+                   [NSFont systemFontOfSize:10 weight:NSFontWeightSemibold];
+    CGFloat y = 4;
+    NSInteger index = 0;
+    for (NSDictionary *tab in self.tabs) {
+        BOOL selected = self.editing && [tab[@"id"] isEqual:self.model[@"current"]];
+        CGFloat width = depth + (selected || index == self.hovered ? 4 : 0);
+        CGFloat x = stripWidth - width;
+        NSArray<NSNumber *> *rgb = tab[@"color"];
+        NSColor *fill = [NSColor colorWithSRGBRed:rgb[0].doubleValue green:rgb[1].doubleValue
+                                             blue:rgb[2].doubleValue alpha:1];
+        [self drawTicket:NSMakeRect(x, y, width, tabHeight) color:fill ink:ink];
+        [NSGraphicsContext saveGraphicsState];
+        NSAffineTransform *turn = [NSAffineTransform transform];
+        [turn translateXBy:x + width / 2 + 6.5 yBy:y + 6];
+        [turn rotateByDegrees:90];
+        [turn concat];
+        [tab[@"title"] drawInRect:NSMakeRect(0, 0, tabHeight - 12, 13)
+                  withAttributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:ink,
+                                   NSKernAttributeName:@0.4, NSParagraphStyleAttributeName:style}];
+        [NSGraphicsContext restoreGraphicsState];
+        y += tabPitch;
+        index++;
+    }
+    CGFloat x = stripWidth - depth;
+    [self drawTicket:NSMakeRect(x, y, depth, 3 * depth) color:NSColor.whiteColor ink:ink];
+    for (NSString *name in @[@"plus", @"magnifyingglass", @"square.grid.2x2"]) {
+        if (self.hovered == index) {
+            [[ink colorWithAlphaComponent:0.09] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 2, y + 2, 18, 18)
+                                             xRadius:7 yRadius:7] fill];
+        }
+        NSImage *icon = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+        NSImageSymbolConfiguration *tint = [NSImageSymbolConfiguration configurationWithHierarchicalColor:ink];
+        icon = [icon imageWithSymbolConfiguration:tint];
+        [icon drawInRect:NSMakeRect(x + 5, y + 5, 13, 13) fromRect:NSZeroRect
+               operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        y += depth;
+        index++;
+    }
 }
 @end
 
-// Let GTK finish sizing the window before moving it to the edge.
+void stickies_set_tabs(const uint8_t *bytes, size_t length) {
+    NSData *data = [NSData dataWithBytes:bytes length:length];
+    strip.model = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    [strip reveal:strip.expanded];
+}
+
+// Only the shared paper renderer should draw a border and drop shadow.
+static void clearFrame(GtkWidget *note) {
+    NSWindow *window = nativeWindow(note);
+    window.opaque = NO;
+    window.backgroundColor = NSColor.clearColor;
+    window.hasShadow = NO;
+}
+
 static gboolean positionNote(GtkWidget *note, GdkFrameClock *clock, gpointer data) {
     NSWindow *window = nativeWindow(note);
     if (!window) return G_SOURCE_REMOVE;
-    NSRect tab = edgeFrame(YES);
+    clearFrame(note);
+    NSRect tab = edgeFrame(YES, strip.tabs.count);
     [window setFrameOrigin:NSMakePoint(NSMinX(tab) - NSWidth(window.frame) - 6,
                                        floor(NSMidY(tab) - NSHeight(window.frame) / 2))];
     return G_SOURCE_REMOVE;
 }
 
 static void onMap(GtkWidget *note, gpointer data) {
+    clearFrame(note);
+    [strip reveal:YES];
     gtk_widget_add_tick_callback(note, positionNote, NULL, NULL);
 }
 
-// Escape and the close button both unmap the same GTK window.
-static void onUnmap(GtkWidget *note, gpointer data) {
+static void onUnmap(GtkWidget *window, gpointer data) {
     StickiesApplication *app = (StickiesApplication *)NSApp;
+    if (!app.note) return;
+    if (window == app.note) [strip reveal:NO];
+    // Do not return focus while All Notes or the edge editor is still open.
+    GtkApplication *application = gtk_window_get_application(GTK_WINDOW(app.note));
+    if (application) {
+        for (GList *w = gtk_application_get_windows(application); w; w = w->next)
+            if (w->data != window && gtk_widget_get_mapped(GTK_WIDGET(w->data))) return;
+    }
     NSRunningApplication *previous = app.previousApp;
     app.previousApp = nil;
     app.editingRequested = NO;
-    if (!app.note || !previous || previous.terminated) return;
-
-    // Leave a different app alone if the user already switched away.
+    if (!previous || previous.terminated) return;
     NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
     if (front && ![front isEqual:NSRunningApplication.currentApplication] &&
         ![front isEqual:previous]) return;
@@ -210,37 +342,37 @@ static void onUnmap(GtkWidget *note, gpointer data) {
     [previous activateWithOptions:0];
 }
 
+void stickies_watch_manager(GtkWindow *window) {
+    g_signal_connect_after(window, "unmap", G_CALLBACK(onUnmap), NULL);
+}
+
 void stickies_set_note(GtkWindow *note) {
-    static NSPanel *panel;
     ((StickiesApplication *)NSApp).note = note ? GTK_WIDGET(note) : NULL;
     if (!note) {
         [panel orderOut:nil];
         panel = nil;
+        strip = nil;
         return;
     }
-    // GTK promotes the process when it opens the display.
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     gtk_widget_realize(GTK_WIDGET(note));
+    clearFrame(GTK_WIDGET(note));
     g_signal_connect(note, "map", G_CALLBACK(onMap), NULL);
     g_signal_connect_after(note, "unmap", G_CALLBACK(onUnmap), NULL);
-    // Ordering and hover stay passive. A click must activate the editor.
-    panel = [[EdgePanel alloc] initWithContentRect:edgeFrame(NO)
-                                      styleMask:NSWindowStyleMaskBorderless
-                                        backing:NSBackingStoreBuffered defer:NO];
+    panel = [[EdgePanel alloc] initWithContentRect:edgeFrame(NO, 0)
+                                       styleMask:NSWindowStyleMaskBorderless
+                                         backing:NSBackingStoreBuffered defer:NO];
     panel.level = NSFloatingWindowLevel;
     panel.hidesOnDeactivate = NO;
     panel.opaque = NO;
     panel.backgroundColor = NSColor.clearColor;
     panel.hasShadow = NO;
-    StickiesTab *tab = [[StickiesTab alloc] initWithFrame:panel.contentView.bounds];
-    tab.note = note;
-    tab.title = @"Scratch";
-    tab.bordered = NO;
-    tab.target = tab;
-    tab.action = @selector(openNote:);
-    [tab addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
-        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
-        owner:tab userInfo:nil]];
-    panel.contentView = tab;
+    panel.acceptsMouseMovedEvents = YES;
+    strip = [[StickiesStrip alloc] initWithFrame:panel.contentView.bounds];
+    [strip addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
+                NSTrackingActiveAlways | NSTrackingInVisibleRect
+        owner:strip userInfo:nil]];
+    panel.contentView = strip;
     [panel orderFrontRegardless];
 }

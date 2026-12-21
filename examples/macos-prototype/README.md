@@ -1,6 +1,10 @@
 # Stickies Edge Prototype
 
-This Apple Silicon experiment opens one editable note from the right edge of the primary screen. It uses the shared GTK editor and an AppKit panel. Close the note to hide it. **Quitting discards all edits.** The prototype starts with an in-memory SQLite database and default settings every time.
+This Apple Silicon prototype uses the shared compact editor and All Notes window. Hover at the right edge to reveal up to five recent notes, with pinned notes first. Click a tab to open or switch notes. The plus button and Command-N start a draft. Type a title or body to keep it. The magnifying glass focuses search in All Notes. The grid opens All Notes, where you can also manage archived notes or change settings.
+
+The first launch creates Scratch. The editor autosaves to `~/Library/Application Support/Stickies Prototype/notes.db`. Settings live beside it in `config.toml`. Only one instance can use this database at a time. Escape or the close button hides the editor. Command-Q quits. Switching notes, closing and quitting flush pending edits and stop if saving fails.
+
+The initial theme is Playful with Wavy edges. The line and shadow follow the paper outline. Choose Clean under Settings → Edges for a lighter border. The AppKit window behind the note is transparent.
 
 ## Build from Linux
 
@@ -32,6 +36,7 @@ For a local build, install Xcode Command Line Tools, Rust stable via rustup, and
 1. Launch the prototype and record whether startup takes focus. Return to TextEdit and keep typing while hovering over the right-edge marker. The tab should reveal the title without interrupting typing.
 2. Move away. The marker should collapse. Click and scroll next to the marker and in the area the expanded tab just left. TextEdit should receive the first event.
 3. Click the tab once. The editor should open to its left with the body focused. Edit the title and checklist. Close, hover and reopen. The updated title and edits should remain.
-4. With the editor active, press Command-Q. Relaunching should show the original scratch note. Record the macOS version, display scale and workflow commit with any failures.
+4. Create a second note with Command-N. Edit it, then use the tabs to switch between the two. Check both titles, body text, checklist states and formatting.
+5. With the editor active, press Command-Q immediately after editing. Relaunch and check both notes. Record the macOS version, display scale and commit with any failures.
 
-This prototype covers one screen and one note. It does not port All Notes, persistent storage, resize, pop-out or login integration.
+The native strip uses the right edge of one screen and the Classic layout. Search opens in All Notes. The pop-out button there opens the selected note at the edge. Resize, detached windows, login integration and other strip layouts are outside this prototype.

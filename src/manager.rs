@@ -66,7 +66,7 @@ struct ManagerUi {
     body: gtk::TextView,
     pin: gtk::ToggleButton,
     popout: gtk::Button,
-    more: gtk::MenuButton,
+    more: gtk::Button,
     controls: NoteControls,
     syncing_style: Cell<bool>,
     selection: crate::text_editing::SelectionTools,
@@ -108,6 +108,14 @@ impl ManagerWindow {
     }
     pub fn window(&self) -> &adw::ApplicationWindow {
         &self.0.window
+    }
+    #[allow(dead_code)]
+    pub fn focus_search(&self) {
+        self.0.search.grab_focus();
+    }
+    #[allow(dead_code)]
+    pub fn flush(&self) -> bool {
+        self.0.flush()
     }
     pub fn close_editor(&self) -> bool {
         self.0.release_editor()
@@ -328,7 +336,8 @@ impl ManagerUi {
         self.body.set_editable(!archived);
         self.body.set_cursor_visible(!archived);
         self.pin.set_visible(true);
-        self.popout.set_visible(true);
+        self.popout
+            .set_visible(!cfg!(target_os = "macos") || !archived);
         self.archive.set_visible(!archived);
         self.restore.set_visible(archived);
         self.more.set_sensitive(true);
@@ -756,10 +765,21 @@ pub fn build_window(
         .hexpand(true)
         .build();
     let new = ui_assets::icon("plus", "New note");
-    let sort_button = menu_button("sort", "Sort notes");
-    let recent = gtk::Button::with_label("Recently edited");
-    let alphabetical = gtk::Button::with_label("Title");
-    set_menu(&sort_button, &[&recent, &alphabetical]);
+    let sort_label = gtk::Label::new(Some(match callbacks.sort {
+        NoteSort::Recent => "Recent",
+        NoteSort::Title => "Title",
+    }));
+    let sort_button = gtk::Button::new();
+    sort_button.add_css_class("sort-toggle");
+    sort_button.set_valign(gtk::Align::Center);
+    sort_button.set_tooltip_text(Some("Toggle sort order"));
+    sort_button.update_property(&[gtk::accessible::Property::Label("Toggle sort order")]);
+    {
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, s(5));
+        content.append(&ui_assets::image("sort"));
+        content.append(&sort_label);
+        sort_button.set_child(Some(&content));
+    }
     let filters: Vec<_> = [
         ("All", NoteCollection::All),
         ("Active", NoteCollection::Active),
@@ -882,12 +902,30 @@ pub fn build_window(
     save_indicator.add_named(&gtk::Label::new(Some("✓")), Some("saved"));
     editor.append(&save_indicator);
     let controls = NoteControls::new(Surface::Preview);
-    crate::text_editing::bind_emoji_placement(&title, &body, &sheet, &controls.popovers(), || {
-        gtk::PositionType::Left
-    });
+    let emoji_pages = controls.pages.downgrade();
+    crate::text_editing::bind_emoji_placement(
+        &title,
+        &body,
+        &sheet,
+        move || {
+            if let Some(pages) = emoji_pages.upgrade()
+                && matches!(
+                    pages.visible_child_name().as_deref(),
+                    Some("color" | "font" | "more")
+                )
+            {
+                pages.set_visible_child_name("settings");
+            }
+        },
+        || gtk::PositionType::Left,
+    );
     controls.bind_checklist(&body);
     let pin = controls.pin.clone();
     let popout = controls.popout.clone().unwrap();
+    if cfg!(target_os = "macos") {
+        popout.set_tooltip_text(Some("Open at the screen edge"));
+        popout.update_property(&[gtk::accessible::Property::Label("Open at the screen edge")]);
+    }
     let more = controls.more.clone();
     let archive = controls.archive.as_ref().unwrap().clone();
     let restore = controls.restore.as_ref().unwrap().clone();
@@ -984,18 +1022,13 @@ pub fn build_window(
     // The getter follows whichever note the preview currently displays.
     let current_session = Rc::new(RefCell::new(None::<std::rc::Weak<ManagerUi>>));
     let getter = current_session.clone();
-    let selection = crate::text_editing::SelectionTools::new(
-        &body,
-        &controls.pages,
-        move || {
-            getter
-                .borrow()
-                .as_ref()
-                .and_then(|ui| ui.upgrade())
-                .and_then(|ui| ui.session.borrow().clone())
-        },
-        &controls.popovers(),
-    );
+    let selection = crate::text_editing::SelectionTools::new(&body, &controls.pages, move || {
+        getter
+            .borrow()
+            .as_ref()
+            .and_then(|ui| ui.upgrade())
+            .and_then(|ui| ui.session.borrow().clone())
+    });
     let ui = Rc::new(ManagerUi {
         window,
         settings_panel: panel,
@@ -1096,20 +1129,21 @@ pub fn build_window(
             }
         });
     }
-    for (button, sort) in [
-        (&recent, NoteSort::Recent),
-        (&alphabetical, NoteSort::Title),
-    ] {
+    {
         let weak = Rc::downgrade(&ui);
-        let menu = sort_button.downgrade();
-        button.connect_clicked(move |_| {
+        sort_button.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade() {
-                ui.sort.set(sort);
-                (ui.callbacks.sorted)(sort);
-                ui.refresh(None);
-                if let Some(menu) = menu.upgrade() {
-                    menu.popdown();
-                }
+                let next = match ui.sort.get() {
+                    NoteSort::Recent => NoteSort::Title,
+                    NoteSort::Title => NoteSort::Recent,
+                };
+                ui.sort.set(next);
+                sort_label.set_text(match next {
+                    NoteSort::Recent => "Recent",
+                    NoteSort::Title => "Title",
+                });
+                (ui.callbacks.sorted)(next);
+                ui.refresh(ui.selected.get());
             }
         });
     }
@@ -1137,7 +1171,7 @@ pub fn build_window(
         let weak = Rc::downgrade(&ui);
         button.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade() {
-                ui.more.popdown();
+                ui.controls.dismiss();
                 ui.mutate(change);
             }
         });
@@ -1176,19 +1210,20 @@ pub fn build_window(
             ui.body.grab_focus();
         }
     });
-    for (button, font) in &ui.controls.fonts {
+    {
         let weak = Rc::downgrade(&ui);
-        let font = *font;
-        button.connect_toggled(move |button| {
+        ui.controls.font_cycle.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade()
                 && ui.body.is_editable()
                 && !ui.syncing_style.get()
-                && button.is_active()
             {
                 let session = ui.session.borrow().clone();
                 if let Some(session) = session {
                     let mut style = session.style();
-                    style.font = (font != crate::config::Font::Theme).then_some(font);
+                    let next = crate::note_controls::next_font(
+                        style.font.unwrap_or(crate::config::Font::Theme),
+                    );
+                    style.font = (next != crate::config::Font::Theme).then_some(next);
                     session.set_style(style);
                 }
             }
@@ -1212,19 +1247,20 @@ pub fn build_window(
             }
         });
     }
-    for (button, paper) in &ui.controls.patterns {
+    {
         let weak = Rc::downgrade(&ui);
-        let paper = *paper;
-        button.connect_toggled(move |button| {
+        ui.controls.pattern_cycle.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade()
                 && ui.body.is_editable()
                 && !ui.syncing_style.get()
-                && button.is_active()
             {
                 let session = ui.session.borrow().clone();
                 if let Some(session) = session {
                     let mut style = session.style();
-                    style.paper = Some(paper);
+                    let next = crate::note_controls::next_paper(
+                        style.paper.unwrap_or(crate::config::Paper::Plain),
+                    );
+                    style.paper = Some(next);
                     session.set_style(style);
                 }
             }
@@ -1277,12 +1313,6 @@ pub fn build_window(
             }
         }
     });
-    for panel in ui
-        .controls
-        .popovers()
-        .into_iter()
-        .map(|panel| panel.upcast::<gtk::Widget>())
-        .chain(std::iter::once(ui.selection.row.clone().upcast()))
     {
         let weak = Rc::downgrade(&ui);
         let keys = gtk::EventControllerKey::new();
@@ -1297,36 +1327,11 @@ pub fn build_window(
             }
             gtk::glib::Propagation::Proceed
         });
-        panel.add_controller(keys);
+        ui.controls.root.add_controller(keys);
     }
     ui.refresh(None);
     ui.sync_editor();
     ManagerWindow(ui)
-}
-fn menu_button(icon: &str, label: &str) -> gtk::MenuButton {
-    let b = gtk::MenuButton::builder()
-        .child(&ui_assets::image(icon))
-        .tooltip_text(label)
-        .build();
-    b.set_valign(gtk::Align::Center);
-    b.add_css_class("icon-control");
-    b.update_property(&[gtk::accessible::Property::Label(label)]);
-    b
-}
-fn set_menu(menu: &gtk::MenuButton, buttons: &[&gtk::Button]) {
-    let popover = gtk::Popover::new();
-    popover.add_css_class("note-popover");
-    popover.set_has_arrow(false);
-    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    box_.add_css_class("note-more");
-    for button in buttons {
-        if let Some(label) = button.child().and_downcast::<gtk::Label>() {
-            label.set_xalign(0.);
-        }
-        box_.append(*button);
-    }
-    popover.set_child(Some(&box_));
-    menu.set_popover(Some(&popover));
 }
 fn note_snippet(body: &str) -> String {
     body.lines()
@@ -1600,14 +1605,17 @@ mod feedback_tests {
                         Theme::Minimal => "minimal-light",
                     };
                     crate::text_editing::capture_native(&format!("{name}-all-notes-resting"));
-                    for (label, button) in [
-                        ("color", &manager.controls.color),
-                        ("font", &manager.controls.text),
-                        ("more", &manager.controls.more),
+                    for (label, page, button) in [
+                        ("color", "color", &manager.controls.color),
+                        ("font", "font", &manager.controls.text),
+                        ("more", "more", &manager.controls.more),
                     ] {
-                        button.popup();
+                        button.emit_clicked();
                         settle();
-                        assert!(button.popover().unwrap().is_mapped());
+                        assert_eq!(
+                            manager.controls.pages.visible_child_name().as_deref(),
+                            Some(page)
+                        );
                         crate::text_editing::capture_native(&format!("{name}-all-notes-{label}"));
                         manager.controls.dismiss();
                         manager.body.grab_focus();
@@ -1673,18 +1681,12 @@ mod feedback_tests {
         ] {
             assert!(!widget.is_sensitive());
         }
-        assert!(
-            manager
-                .controls
-                .patterns
-                .iter()
-                .all(|(button, _)| !button.is_sensitive())
-        );
+        assert!(!manager.controls.pattern_cycle.is_sensitive());
         assert!(
             manager.controls.copy.is_sensitive()
                 && manager.controls.restore.as_ref().unwrap().is_sensitive()
         );
-        manager.more.popup();
+        manager.more.emit_clicked();
         settle();
         assert!(
             !manager.controls.archive.as_ref().unwrap().is_visible()
