@@ -4,6 +4,12 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Mac opening and keyboard focus, December 21
+
+Two local patches built on the Grok Apple Silicon Mac from `516f390`. The first pass confirmed that closing All Notes returned typing to the open editor. One Escape hid it and the next letters reached TextEdit without another click. Clicking one checkbox in the center and another three points above its square toggled only the intended rows. The caret stayed put. The editor now accepts up to five extra points vertically within the checkbox column.
+
+With the first patch, the first sample showing note content ended 1,075 ms after the click helper started. The second build prepares a transparent, mouse-ignoring frame at startup and hides the editor after painting it. The opening-only pass saw text in the same 60 × 40 region by about 101 ms after the helper started. The clocks were aligned using file timestamps, so allow tens of milliseconds of uncertainty. Each build had one timed opening. Five startup screenshots showed no visible note. Hover left typing in TextEdit and immediate typing after one tab click reached the note. The second pass did not repeat the All Notes or checkbox checks.
+
 ## Persistent Mac notes, December 21
 
 The [Mac prototype](../examples/macos-prototype/README.md) uses the shared compact editor, inline controls and All Notes window. A native right-edge strip opens recent notes, starts drafts and opens All Notes or its search field. Notes and settings stay in a separate Application Support directory. The Mac window leaves the outer corners transparent so only the shared paper renderer draws the outline. The earlier VM results below cover the single-note checkpoint at `8ce67dd`.

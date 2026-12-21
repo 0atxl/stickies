@@ -154,6 +154,7 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         }
     });
     let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak = Rc::downgrade(&book);
     keys.connect_key_pressed(move |_, key, _, _| {
         if key == gtk::gdk::Key::Escape
@@ -337,21 +338,31 @@ impl Notebook {
     }
 
     fn switch(self: &Rc<Self>, id: Option<NoteId>) {
-        if !self.flush() {
-            return;
+        // Reopening the preloaded note needs no save, database query or strip rebuild.
+        let reopening = self
+            .current
+            .borrow()
+            .as_ref()
+            .is_some_and(|e| Some(e.id()) == id);
+        if !reopening {
+            if !self.flush() {
+                return;
+            }
+            let target = match id {
+                Some(id) => id,
+                None => match self.storage.create_new_note("") {
+                    Ok(note) => note.id,
+                    Err(err) => return self.error(err),
+                },
+            };
+            if !self.attach(target) {
+                return;
+            }
         }
-        let target = match id {
-            Some(id) => id,
-            None => match self.storage.create_new_note("") {
-                Ok(note) => note.id,
-                Err(err) => return self.error(err),
-            },
-        };
-        if !self.attach(target) {
-            return;
-        }
-        self.refresh_tabs();
         self.window.present();
+        if !reopening {
+            self.refresh_tabs();
+        }
         if let Some(editor) = self.current.borrow().as_ref() {
             editor.activity();
             if id.is_none() {
@@ -377,14 +388,6 @@ impl Notebook {
     }
 
     fn attach(self: &Rc<Self>, id: NoteId) -> bool {
-        if self
-            .current
-            .borrow()
-            .as_ref()
-            .is_some_and(|editor| editor.id() == id)
-        {
-            return true;
-        }
         let Some(session) = self.session(id) else {
             return false;
         };
@@ -497,6 +500,12 @@ impl Notebook {
                         return glib::Propagation::Stop;
                     }
                     book.manager.take();
+                    if book.window.is_mapped()
+                        && let Some(editor) = book.current.borrow().as_ref()
+                    {
+                        editor.body.grab_focus();
+                        editor.activity();
+                    }
                 }
                 glib::Propagation::Proceed
             });

@@ -14,9 +14,11 @@ static GtkWidget *controlAt(GtkWidget *note, NSEvent *event) {
     if (!note || !gtk_widget_get_mapped(note)) return NULL;
     NSWindow *window = nativeWindow(note);
     if (!window || event.window != window) return NULL;
-    NSPoint p = event.locationInWindow;
-    GtkWidget *hit = gtk_widget_pick(note, p.x, NSHeight(window.contentView.bounds) - p.y,
-                                     GTK_PICK_DEFAULT);
+    NSView *content = window.contentView;
+    NSPoint p = [content convertPoint:event.locationInWindow fromView:nil];
+    if (!content.isFlipped) p.y = NSHeight(content.bounds) - p.y;
+    GtkWidget *hit = gtk_widget_pick(note, p.x, p.y, GTK_PICK_DEFAULT);
+    GtkWidget *view = hit ? gtk_widget_get_ancestor(hit, GTK_TYPE_TEXT_VIEW) : NULL;
     for (; hit; hit = gtk_widget_get_parent(hit)) {
         if (!gtk_widget_is_sensitive(hit)) return NULL;
         if (GTK_IS_CHECK_BUTTON(hit) && gtk_widget_has_css_class(hit, "inline-check"))
@@ -26,6 +28,20 @@ static GtkWidget *controlAt(GtkWidget *note, NSEvent *event) {
             for (GtkWidget *parent = gtk_widget_get_parent(hit); parent;
                  parent = gtk_widget_get_parent(parent))
                 if (gtk_widget_has_css_class(parent, "note-footer")) return hit;
+        }
+    }
+    // Include the vertical gap around the closest checkbox without widening
+    // the target into the text. Press and release use the same live layout.
+    if (view) {
+        for (int distance = 1; distance <= 5; distance++) {
+            for (int side = -1; side <= 1; side += 2) {
+                GtkWidget *nearby = gtk_widget_pick(note, p.x, p.y + side * distance, GTK_PICK_DEFAULT);
+                if (!nearby) continue;
+                GtkWidget *check = gtk_widget_get_ancestor(nearby, GTK_TYPE_CHECK_BUTTON);
+                if (check && gtk_widget_has_css_class(check, "inline-check") &&
+                    gtk_widget_is_sensitive(check) && gtk_widget_is_ancestor(check, view))
+                    return check;
+            }
         }
     }
     return NULL;
@@ -51,6 +67,7 @@ static gboolean clickControl(gpointer data) {
 }
 @property(nonatomic, assign) GtkWidget *note;
 @property(nonatomic) BOOL editingRequested;
+@property(nonatomic) BOOL preparing;
 @property(nonatomic, strong) NSRunningApplication *previousApp;
 - (void)rememberFrontmostApp;
 @end
@@ -130,14 +147,31 @@ static NSRect edgeFrame(BOOL expanded, NSUInteger count) {
 static EdgePanel *panel;
 static StickiesStrip *strip;
 
+// Render the first GTK frame once at startup. The window stays transparent
+// and ignores clicks until a real request to open a note.
+static gboolean finishPreparation(gpointer data) {
+    StickiesApplication *app = (StickiesApplication *)NSApp;
+    if (app.preparing && app.note == data) {
+        gtk_widget_set_visible(app.note, FALSE);
+        app.preparing = NO;
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void firstPaint(GdkFrameClock *clock, GtkWidget *note) {
+    g_signal_handlers_disconnect_by_func(clock, firstPaint, note);
+    // Unmap outside the frame clock, unless a click already ended preparation.
+    g_idle_add_full(G_PRIORITY_DEFAULT, finishPreparation, g_object_ref(note), g_object_unref);
+}
+
 @implementation StickiesStrip
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (BOOL)acceptsFirstResponder { return NO; }
 - (NSArray *)tabs { return self.model[@"tabs"]; }
 - (BOOL)editing {
-    GtkWidget *note = ((StickiesApplication *)NSApp).note;
-    return note && gtk_widget_get_mapped(note);
+    StickiesApplication *app = (StickiesApplication *)NSApp;
+    return !app.preparing && app.note && gtk_widget_get_mapped(app.note);
 }
 
 - (void)reveal:(BOOL)expanded {
@@ -145,7 +179,7 @@ static StickiesStrip *strip;
     self.expanded = expanded;
     self.hovered = -1;
     NSRect frame = edgeFrame(expanded, self.tabs.count);
-    [self.window setFrame:frame display:YES];
+    if (!NSEqualRects(frame, self.window.frame)) [self.window setFrame:frame display:YES];
     if (opening && [self.model[@"motion"] boolValue] &&
         !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
         self.alphaValue = 0.35;
@@ -196,6 +230,7 @@ static StickiesStrip *strip;
     StickiesApplication *app = (StickiesApplication *)NSApp;
     if (!app.note) return;
     [app rememberFrontmostApp];
+    finishPreparation(app.note);
     app.editingRequested = YES;
     [app activate];
     // Dispatch on mouse-down so the editor can accept the very next key.
@@ -300,6 +335,7 @@ void stickies_set_tabs(const uint8_t *bytes, size_t length) {
 // Only the shared paper renderer should draw a border and drop shadow.
 static void clearFrame(GtkWidget *note) {
     NSWindow *window = nativeWindow(note);
+    window.animationBehavior = NSWindowAnimationBehaviorNone;
     window.opaque = NO;
     window.backgroundColor = NSColor.clearColor;
     window.hasShadow = NO;
@@ -317,13 +353,40 @@ static gboolean positionNote(GtkWidget *note, GdkFrameClock *clock, gpointer dat
 
 static void onMap(GtkWidget *note, gpointer data) {
     clearFrame(note);
+    NSWindow *window = nativeWindow(note);
+    BOOL preparing = ((StickiesApplication *)NSApp).preparing;
+    window.alphaValue = preparing ? 0 : 1;
+    window.ignoresMouseEvents = preparing;
+    if (preparing) return;
     [strip reveal:YES];
     gtk_widget_add_tick_callback(note, positionNote, NULL, NULL);
 }
 
+static gboolean resumeEditor(gpointer data) {
+    StickiesApplication *app = (StickiesApplication *)NSApp;
+    GtkWidget *note = GTK_WIDGET(data);
+    if (app.note != note || !app.editingRequested || !gtk_widget_get_mapped(note))
+        return G_SOURCE_REMOVE;
+    NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (front && ![front isEqual:NSRunningApplication.currentApplication] &&
+        ![front isEqual:app.previousApp]) return G_SOURCE_REMOVE;
+    NSWindow *key = NSApp.keyWindow;
+    if (key.isVisible && key != nativeWindow(note)) return G_SOURCE_REMOVE;
+    [app activate];
+    gtk_window_present(GTK_WINDOW(note));
+    [nativeWindow(note) makeKeyAndOrderFront:nil];
+    return G_SOURCE_REMOVE;
+}
+
 static void onUnmap(GtkWidget *window, gpointer data) {
     StickiesApplication *app = (StickiesApplication *)NSApp;
-    if (!app.note) return;
+    if (!app.note || app.preparing) return;
+    if (window != app.note && gtk_widget_get_mapped(app.note)) {
+        // Wait until AppKit finishes resigning the closing All Notes window.
+        // Keep previousApp for Escape from the still-open editor.
+        g_idle_add_full(G_PRIORITY_DEFAULT, resumeEditor, g_object_ref(app.note), g_object_unref);
+        return;
+    }
     if (window == app.note) [strip reveal:NO];
     // Do not return focus while All Notes or the edge editor is still open.
     GtkApplication *application = gtk_window_get_application(GTK_WINDOW(app.note));
@@ -375,4 +438,15 @@ void stickies_set_note(GtkWindow *note) {
         owner:strip userInfo:nil]];
     panel.contentView = strip;
     [panel orderFrontRegardless];
+
+    GtkWidget *editor = GTK_WIDGET(note);
+    GdkFrameClock *clock = gtk_widget_get_frame_clock(editor);
+    if (clock && gtk_window_get_child(note)) {
+        ((StickiesApplication *)NSApp).preparing = YES;
+        NSWindow *window = nativeWindow(editor);
+        window.alphaValue = 0;
+        window.ignoresMouseEvents = YES;
+        g_signal_connect_object(clock, "after-paint", G_CALLBACK(firstPaint), editor, G_CONNECT_AFTER);
+        gtk_widget_set_visible(editor, TRUE);
+    }
 }
