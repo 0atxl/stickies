@@ -631,7 +631,7 @@ impl Editor {
                 toast.dismiss();
             }
             if let Some(error) = error {
-                let toast = adw::Toast::builder().title(error).use_markup(false).build();
+                let toast = ui_assets::note_error_toast(&error);
                 self.toast.add_toast(toast.clone());
                 self.error_toast.replace(Some(toast));
             }

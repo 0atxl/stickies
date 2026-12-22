@@ -460,7 +460,7 @@ impl ManagerUi {
                     toast.dismiss();
                 }
                 if let Some(error) = &error {
-                    let toast = adw::Toast::builder().title(error).use_markup(false).build();
+                    let toast = ui_assets::note_error_toast(error);
                     // Show an error again once its toast has been dismissed.
                     let weak = Rc::downgrade(self);
                     toast.connect_dismissed(move |_| {

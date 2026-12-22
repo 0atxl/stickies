@@ -219,6 +219,7 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
 - (void)installMenu;
 - (void)removeMenu;
 - (void)rememberFrontmostApp;
+- (void)focusEditorWindow:(NSWindow *)window;
 @end
 
 @implementation StickiesApplication
@@ -233,7 +234,14 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
         gridPressed = queueGridPress(event);
         if (gridPressed) return nil;
         GtkWidget *target = controlAt(self.note, event);
-        if (!target) return event;
+        if (!target) {
+            // A click back into an open editor bypasses the strip.
+            if ((!self.active || !event.window.isKeyWindow) && eventWindow(self.note, event.window)) {
+                [self rememberFrontmostApp];
+                [self focusEditorWindow:event.window];
+            }
+            return event;
+        }
         pressed = g_object_ref(target);
         dragging = gtk_widget_has_css_class(target, "prototype-resize") ||
                    gtk_widget_has_css_class(target, "note-drag-handle");
@@ -344,6 +352,14 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
         self.previousApp = front;
 }
 
+// Wait for GTK to present a real window before asking AppKit for the keyboard.
+- (void)focusEditorWindow:(NSWindow *)window {
+    if (!window || self.preparing) return;
+    self.editingRequested = YES;
+    [window makeKeyAndOrderFront:nil];
+    [self activate];
+}
+
 - (void)activateIgnoringOtherApps:(BOOL)flag {
     if (self.editingRequested) [super activate];
 }
@@ -414,8 +430,6 @@ static void activateNoteAction(const char *name, GVariant *parameter) {
     if (!app.note) return;
     [app rememberFrontmostApp];
     finishPreparation(app.note);
-    app.editingRequested = YES;
-    [app activate];
     g_action_group_activate_action(G_ACTION_GROUP(app.note), name, parameter);
 }
 
@@ -621,9 +635,10 @@ static BOOL queueGridPress(NSEvent *event) {
 }
 
 void stickies_focus_window(GtkWindow *window) {
-    if (GTK_WIDGET(window) != ((StickiesApplication *)NSApp).note && !strip.editing)
+    StickiesApplication *app = (StickiesApplication *)NSApp;
+    if (GTK_WIDGET(window) != app.note && !strip.editing)
         [strip reveal:NO];
-    [nativeWindow(GTK_WIDGET(window)) makeKeyAndOrderFront:nil];
+    [app focusEditorWindow:nativeWindow(GTK_WIDGET(window))];
 }
 
 static gboolean positionWindow(GtkWidget *widget, GdkFrameClock *clock, gpointer data);
@@ -839,9 +854,8 @@ static gboolean resumeEditor(gpointer data) {
         ![front isEqual:app.previousApp]) return G_SOURCE_REMOVE;
     NSWindow *key = NSApp.keyWindow;
     if (key.isVisible && key != nativeWindow(note)) return G_SOURCE_REMOVE;
-    [app activate];
     gtk_window_present(GTK_WINDOW(note));
-    [nativeWindow(note) makeKeyAndOrderFront:nil];
+    [app focusEditorWindow:nativeWindow(note)];
     return G_SOURCE_REMOVE;
 }
 

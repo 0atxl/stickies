@@ -4,6 +4,16 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Mac keyboard focus and save errors, December 22
+
+[CI passed](https://github.com/0atxl/stickies/actions/runs/51099259338) for the font registration change in `17ed141`. The subsequent Mac patch requests keyboard focus after GTK presents the window. A click back into an inactive editor records which app should regain focus when the last Stickies window closes. Startup and hover still leave the keyboard with the current app.
+
+The note editor and All Notes use a wrapping label for Mac save errors. The label limits its preferred width so the notification reserves room for every line before it fits the note.
+
+The Grok Apple Silicon VM built the four matching sources with zero warnings and verified the signature. In one isolated run, launch and hover left typing in a disposable TextEdit document. One tab click sent `ab` to Scratch. After switching to TextEdit, one click in the note sent `cd` to Scratch. These keystrokes went through the system keyboard queue.
+
+While a SQLite trigger rejected writes, Scratch showed `abcd` and its database still held `ab`. At 370 × 370 the screenshot showed all four lines of the save error, including the database detail. After writes resumed, Escape saved `abcd` and hid the note. Typing `rt` without another click left TextEdit showing `Hvrt`. Both app logs were empty. The combined quit and TextEdit cleanup took about 114 seconds. AppleScript returned status 0, the test lock was free and the normal database and settings checksums matched their initial values.
+
 ## Mac save failure and recovery, December 22
 
 [CI passed](https://github.com/0atxl/stickies/actions/runs/51027060076) for the AppleScript quit change in `82d3ed6`. The shared font loader now checks Pango's result on Mac and still accepts native registration on Linux and Windows. The Grok Apple Silicon VM built this change without warnings and verified the signature.

@@ -92,6 +92,23 @@ pub fn register() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+pub fn note_error_toast(error: &str) -> adw::Toast {
+    let toast = adw::Toast::builder().title(error).use_markup(false).build();
+    if cfg!(target_os = "macos") {
+        // The overlay measures height before it clamps the toast to the note width.
+        let label = gtk::Label::builder()
+            .label(error)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .max_width_chars(22)
+            .xalign(0.0)
+            .build();
+        label.add_css_class("heading");
+        toast.set_custom_title(Some(&label));
+    }
+    toast
+}
+
 pub fn icon(name: &str, label: &str) -> gtk::Button {
     let button = gtk::Button::new();
     button.set_child(Some(&image(name)));
