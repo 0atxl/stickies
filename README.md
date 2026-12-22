@@ -34,7 +34,7 @@ Remaining verification includes complete checklist caret/wrap and emoji keyboard
 
 Google Drive sync remains a future requirement outside the first release, with its long-term scope needing a separate decision. No sync integration currently exists. Extra Settings additions and manual drag ordering are removed from finishing work. Additional package formats are deferred. Dedicated Markdown support, export and application-level note encryption are outside the planned scope.
 
-Current project documentation: [specification](agent-docs/SPEC.md), [milestone](agent-docs/current-milestone.md), [roadmap, completion conditions and follow-ups](agent-docs/implementation.md), and [verification checklist](agent-docs/manual-testing.md). These documents are tracked in Git.
+Current project documentation: [specification](agent-docs/SPEC.md), [milestone](agent-docs/current-milestone.md), and [roadmap, completion conditions and follow-ups](agent-docs/implementation.md). These documents are tracked in Git.
 
 ## Requirements
 

@@ -118,7 +118,7 @@ Launch at login stays optional and app-managed. On valid startup, Stickies creat
 
 ## Remaining verification
 
-The application artwork is approved and included; the selected release is v0.10.3. Earlier focused downloaded-candidate installation, launch, same-version reinstall and removal checks passed; these checks have not been repeated for v0.10.3. Desktop icon lookup, actual login and older-version upgrade coverage remain incomplete. Keep the separate reliability/Wayland gaps in the current project record; packaging does not resolve them. The [October 19 source maintenance pass](../agent-docs/manual-testing.md#october-19-gtk-deprecation-maintenance) reports zero application warnings on Linux, down from the integrated 35. Existing packages predate those replacements; no package was regenerated or verified in that pass.
+The application artwork is approved and included; the selected release is v0.10.3. Earlier focused downloaded-candidate installation, launch, same-version reinstall and removal checks passed; these checks have not been repeated for v0.10.3. Desktop icon lookup, actual login and older-version upgrade coverage remain incomplete. See the [current milestone](../agent-docs/current-milestone.md) and [roadmap](../agent-docs/implementation.md) for current verification status and remaining reliability or Wayland gaps; packaging does not resolve them.
 
 The smallest later, separately authorized installation check is:
 

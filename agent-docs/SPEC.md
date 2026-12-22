@@ -217,9 +217,9 @@ Sources: [storage.rs](../src/storage.rs), [note_session.rs](../src/note_session.
 
 ## Verification and retained compatibility
 
-The owner accepts the current UI design. The [verification record](manual-testing.md) documents scoped editing/saving, history, input, timeout, shutdown and Search passes, plus owner-confirmed resolution recovery and fixed-size Search acceptance. The final monitor/layout and diagnostic-removal changes have static checks and those owner reports only. Multi-monitor behavior, broader compositor compatibility, ordinary-use resource observations, installed login/session-end delivery and packaging remain unverified. Further verification requires separate execution authorization.
+The owner accepts the current UI design. See [current-milestone.md](current-milestone.md) for current verification status and remaining checks. Multi-monitor behavior, broader compositor compatibility, ordinary-use resource observations, installed login/session-end delivery, and Windows runtime checks of the December 17 and 19 UI changes remain unverified. Further verification requires separate execution authorization.
 
-Keep migrations 1-4 and compatibility parsing. Legacy whole-note bold, font/canvas defaults, shape overrides, Glass and adjacent/overlapping aliases are saved-data concerns even when the old controls are absent. Retired designs, prompts and old verification results are historical material pending explicit deletion review, not current requirements.
+Keep migrations 1-4 and compatibility parsing. Legacy whole-note bold, font/canvas defaults, shape overrides, Glass, and adjacent/overlapping aliases are saved-data concerns even when the old controls are absent.
 
 
 ## Windows branch behavior
