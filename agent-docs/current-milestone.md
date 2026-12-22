@@ -4,6 +4,14 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Mac quit with the editor hidden, December 23
+
+[CI passed](https://github.com/0atxl/stickies/actions/runs/51167920476) for the keyboard focus and save error fixes in `8b1ba2e`. The Mac prototype now wakes GTK after AppKit queues an AppleScript quit. With no visible editor, GTK could otherwise wait for the next event, such as the two-minute inactivity timer. The same quit action checks pending saves and releases the lock before replying.
+
+The Grok Apple Silicon VM rebuilt the patch without warnings and passed strict signature verification. In one isolated run, Escape hid Scratch. The quit request started 6.085 seconds later. AppleScript returned status 0 at 90.7 ms, the lock was observed free at 90.9 ms and the process was gone by 307.4 ms. Scratch retained `abcd`. Both app logs were empty and the normal database and settings checksums stayed unchanged.
+
+The previous 114-second command timed both apps together. This run exposed a separate delay before the quit check. TextEdit blocked an AppleScript request for the disposable file’s path while it suggested a spelling correction for `Hvrt`. After dismissal the lookup returned `-1728`. That setup command took 239 seconds. A later path check succeeded and TextEdit saved and closed the file in 245 ms including a path recheck. The original delay cannot be attributed to either app from the combined timing alone.
+
 ## Mac keyboard focus and save errors, December 22
 
 [CI passed](https://github.com/0atxl/stickies/actions/runs/51099259338) for the font registration change in `17ed141`. The subsequent Mac patch requests keyboard focus after GTK presents the window. A click back into an inactive editor records which app should regain focus when the last Stickies window closes. Startup and hover still leave the keyboard with the current app.

@@ -286,6 +286,9 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
         pendingQuit = [NSAppleEventManager.sharedAppleEventManager suspendCurrentAppleEvent];
         if (pendingQuit) {
             g_idle_add_full(G_PRIORITY_DEFAULT, runCommand, "quit", NULL);
+            // AppKit can deliver quit inside GTK's native wait. With the note
+            // hidden, the next event could be the editor's inactivity timer.
+            g_main_context_wakeup(NULL);
             return;
         }
     }
