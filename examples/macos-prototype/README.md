@@ -12,7 +12,9 @@ In Settings, choose Left, Right, Top or Bottom under Edge. Position moves the st
 
 Drag the lower-left grip when docked on the right, the upper-right grip on the bottom, or the lower-right grip on the left or top. The side next to the strip stays anchored. Detached notes resize from the lower right. New windows start at 280 × 310 points. The size limits are 268 × 240 and 640 × 720, subject to available screen space. The docked editor remembers its size and position along the selected edge. Each detached note and All Notes remember their own size and position. macOS stores these frames in the prototype’s preferences. Launch shows the strip and menu bar icon without opening a note. Open a window to restore its frame within the available screen area.
 
-The first launch creates Scratch. The editor autosaves to `~/Library/Application Support/Stickies Prototype/notes.db`. Settings live beside it in `config.toml`. Only one instance can use this database at a time. Closing All Notes returns keyboard focus to an open edge editor. Escape dismisses an inline menu or selection first. With neither open, Escape or the close button hides the docked editor or closes the detached window. Command-Q quits. Switching notes, closing and quitting flush pending edits and stop if saving fails.
+The first launch creates Scratch. The editor autosaves to `~/Library/Application Support/Stickies Prototype/notes.db`. Settings live beside it in `config.toml`. Only one instance can use this database at a time. Closing All Notes returns keyboard focus to an open edge editor. Escape dismisses an inline menu or selection first. With neither open, Escape or the close button hides the docked editor or closes the detached window.
+
+Switching notes, closing a window and quitting all save pending edits first. If saving fails, the operation stops. Command-Q, Quit Stickies and AppleScript quit use the same checks. AppleScript reports cancellation if saving fails.
 
 The initial theme is Playful with Wavy edges. The line and shadow follow the paper outline. Choose Clean under Settings → Edges for a lighter border. The AppKit window behind the note is transparent.
 
@@ -56,5 +58,6 @@ For a local build, install Xcode Command Line Tools, Rust stable via rustup, and
 11. Check all four edges and a noncentral position. Hover, click a tab and check the editor opens inward. Resize a bottom-docked note and check the lower edge stays fixed. Relaunch and check the last edge and position.
 12. Toggle Launch at login and check the registration in macOS. Restore the original setting. A fresh sign-in is a separate check.
 13. On a 1× display, open Settings with the Edge and Position rows fully visible. Check the top strokes in Top, Center and Bottom. In Playful with the default font, compare a three-line checklist at 370 × 370 and 268 × 240. All three short lines should fit above the control bar. Check that the bar stays centered with a clear gap above the wavy outline. Restore the original size.
+14. With a saved note open, run `osascript -e 'tell application id "dev.stickies.EdgePrototype" to quit'`. Check that the command exits with status 0, the process exits and the notes lock is free. Relaunch and open the same note. Check its contents and window size.
 
 The native strip uses one screen, Classic tabs and the bar marker. Search opens in All Notes. Dragging the marker to a custom position is not available on Mac.

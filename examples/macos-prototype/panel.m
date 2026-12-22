@@ -171,6 +171,23 @@ static void dragNote(GtkWidget *grip, GtkWidget *edge, NSRect start, NSPoint ori
 }
 
 static gboolean runCommand(gpointer data);
+
+static NSAppleEventManagerSuspensionID pendingQuit;
+
+static void cancelQuitReply(NSAppleEventDescriptor *reply) {
+    if (reply.descriptorType != typeNull)
+        [reply setParamDescriptor:[NSAppleEventDescriptor descriptorWithInt32:userCanceledErr]
+                       forKeyword:keyErrorNumber];
+}
+
+void stickies_reply_to_quit(bool accepted) {
+    if (!pendingQuit) return;
+    NSAppleEventManager *manager = NSAppleEventManager.sharedAppleEventManager;
+    NSAppleEventManagerSuspensionID request = pendingQuit;
+    pendingQuit = NULL;
+    if (!accepted) cancelQuitReply([manager replyAppleEventForSuspensionID:request]);
+    [manager resumeWithSuspensionID:request];
+}
 static const EventHotKeyID newNoteKey = {'Stky', 1};
 
 static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void *context) {
@@ -254,7 +271,24 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
     g_idle_add_full(G_PRIORITY_DEFAULT, runCommand, g_strdup([item.representedObject UTF8String]), g_free);
 }
 
+// GTK's Mac delegate returns NSTerminateCancel even when app.quit succeeds.
+// Let GTK save outside the AppKit event poll and reply after shutdown.
+- (void)handleQuitEvent:(NSAppleEventDescriptor *)event withReplyEvent:(NSAppleEventDescriptor *)reply {
+    if (self.note && !pendingQuit) {
+        pendingQuit = [NSAppleEventManager.sharedAppleEventManager suspendCurrentAppleEvent];
+        if (pendingQuit) {
+            g_idle_add_full(G_PRIORITY_DEFAULT, runCommand, "quit", NULL);
+            return;
+        }
+    }
+    cancelQuitReply(reply);
+}
+
 - (void)installMenu {
+    [NSAppleEventManager.sharedAppleEventManager setEventHandler:self
+        andSelector:@selector(handleQuitEvent:withReplyEvent:)
+        forEventClass:kCoreEventClass andEventID:kAEQuitApplication];
+
     EventTypeSpec press = {kEventClassKeyboard, kEventHotKeyPressed};
     OSStatus result = InstallApplicationEventHandler(hotKeyPressed, 1, &press, NULL, &hotKeyHandler);
     if (result == noErr)
@@ -291,6 +325,8 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
 }
 
 - (void)removeMenu {
+    [NSAppleEventManager.sharedAppleEventManager removeEventHandlerForEventClass:kCoreEventClass
+        andEventID:kAEQuitApplication];
     if (hotKey) UnregisterEventHotKey(hotKey);
     if (hotKeyHandler) RemoveEventHandler(hotKeyHandler);
     [NSStatusBar.systemStatusBar removeStatusItem:statusItem];

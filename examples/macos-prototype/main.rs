@@ -59,6 +59,7 @@ unsafe extern "C" {
     fn stickies_set_tabs(data: *const u8, length: usize);
     fn stickies_watch_manager(window: *mut gtk::ffi::GtkWindow);
     fn stickies_set_note(window: *mut gtk::ffi::GtkWindow);
+    fn stickies_reply_to_quit(accepted: bool);
 }
 
 // Avoid clipped strokes on small Inter labels at 1x.
@@ -232,6 +233,11 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
             && let Some(app) = book.window.application()
         {
             app.quit();
+        } else {
+            #[cfg(target_os = "macos")]
+            unsafe {
+                stickies_reply_to_quit(false);
+            }
         }
     });
     application.add_action(&quit);
@@ -260,6 +266,10 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         }
         window.destroy();
         let _ = lock.unlock();
+        #[cfg(target_os = "macos")]
+        unsafe {
+            stickies_reply_to_quit(true);
+        }
     });
     Ok(())
 }

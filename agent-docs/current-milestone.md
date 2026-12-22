@@ -4,6 +4,12 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Mac AppleScript quit, December 22
+
+[CI passed](https://github.com/0atxl/stickies/actions/runs/51024617004) for the Mac window fixes in `04dfcf5`. The subsequent change handles the AppleScript quit request in AppKit. [GTK 4.24.2](https://github.com/GNOME/gtk/blob/4.24.2/gtk/gtkapplication-quartz.c#L80-L95) reports cancellation after calling the app's quit action. The prototype now waits for that action to save pending edits and release the notes lock before replying. A failed save cancels the request and keeps Stickies open.
+
+The Grok Apple Silicon VM built the patched app and verified its signature. With Today open, one AppleScript quit returned status 0 with no output. On the first check the process and windows were gone and the notes lock was free. After relaunch, Today reopened at (874, 194) at 370 × 370 points with the same three checklist lines. Both runs had empty runtime logs. The check used a saved note and did not simulate a save failure.
+
 ## Mac window updates, December 22
 
 [CI passed](https://github.com/0atxl/stickies/actions/runs/51018270353) for the text and spacing changes in `85d4496`. The subsequent Mac change releases the docked window's graphics surface when GTK hides it. The same editor and note buffers stay loaded. The next opening gets a new surface and frame clock.
