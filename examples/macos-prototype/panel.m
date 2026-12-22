@@ -654,12 +654,64 @@ static NSScreen *screenForFrame(NSRect frame, BOOL docked) {
     return NSScreen.screens.firstObject;
 }
 
+#if GTK_CHECK_VERSION(4, 24, 0)
+// GTK 4.24.2's Mac surface requests a presentation even for layout-only
+// frames. GDK marks those skipped as soon as after-paint returns.
+typedef struct {
+    gulong handler;
+    gboolean held;
+} FramePresentation;
+
+static void deferPresentation(GdkFrameClock *clock, FramePresentation *frame) {
+    if (frame->held || !g_signal_handler_is_connected(clock, frame->handler)) return;
+    g_signal_handler_block(clock, frame->handler);
+    frame->held = TRUE;
+}
+
+static void restorePresentation(GdkFrameClock *clock, FramePresentation *frame) {
+    if (!frame->held) return;
+    if (g_signal_handler_is_connected(clock, frame->handler))
+        g_signal_handler_unblock(clock, frame->handler);
+    frame->held = FALSE;
+}
+
+static void allowDrawnFrame(GdkFrameClock *clock, FramePresentation *frame) {
+    GdkFrameTimings *timings = gdk_frame_clock_get_current_timings(clock);
+    if (!timings || gdk_frame_timings_get_result(timings) != GDK_FRAME_PREPARING)
+        restorePresentation(clock, frame);
+}
+
+static void guardPresentation(GtkWidget *widget, gpointer data) {
+    GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(widget));
+    GdkFrameClock *clock = gtk_widget_get_frame_clock(widget);
+    if (!surface || !clock || g_object_get_data(G_OBJECT(clock), "stickies-presentation")) return;
+
+    // Only the Mac backend connects after-paint with the surface as its data.
+    guint signal = g_signal_lookup("after-paint", GDK_TYPE_FRAME_CLOCK);
+    gulong handler = g_signal_handler_find(clock, G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_DATA,
+                                           signal, 0, NULL, NULL, surface);
+    if (!handler) return;
+
+    FramePresentation *frame = g_new0(FramePresentation, 1);
+    frame->handler = handler;
+    g_object_set_data_full(G_OBJECT(clock), "stickies-presentation", frame, g_free);
+    g_signal_connect(clock, "before-paint", G_CALLBACK(deferPresentation), frame);
+    g_signal_connect_after(clock, "paint", G_CALLBACK(allowDrawnFrame), frame);
+    // A layout-only cycle can omit paint entirely. Always balance the block.
+    g_signal_connect_after(clock, "after-paint", G_CALLBACK(restorePresentation), frame);
+}
+#endif
+
 // Give GTK the saved size before it allocates the first frame. AppKit owns
 // the final origin, which is only reliable after GTK maps the window.
 static void watchFrame(GtkWindow *window, char *key) {
     GtkWidget *widget = GTK_WIDGET(window);
     g_object_set_data_full(G_OBJECT(widget), "stickies-frame-key", key, g_free);
     g_signal_connect(window, "unmap", G_CALLBACK(saveFrame), NULL);
+#if GTK_CHECK_VERSION(4, 24, 0)
+    if (gtk_get_major_version() == 4 && gtk_get_minor_version() == 24 && gtk_get_micro_version() == 2)
+        g_signal_connect_after(window, "realize", G_CALLBACK(guardPresentation), NULL);
+#endif
     NSRect frame = savedFrame(widget);
     if (NSIsEmptyRect(frame)) return;
     BOOL docked = widget == ((StickiesApplication *)NSApp).note;
@@ -757,6 +809,14 @@ static gboolean resumeEditor(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+// GTK 4.24 on macOS thaws a surface on every map, but only freezes it
+// on creation. Retire the hidden surface and its frame clock together.
+// The preloaded editor and its buffers stay attached to the GtkWindow.
+static void releaseHiddenSurface(GtkWidget *note, gpointer data) {
+    if (!gtk_widget_get_visible(note) && gtk_widget_get_realized(note))
+        gtk_widget_unrealize(note);
+}
+
 static void onUnmap(GtkWidget *window, gpointer data) {
     StickiesApplication *app = (StickiesApplication *)NSApp;
     if (!app.note || app.preparing) return;
@@ -821,6 +881,7 @@ void stickies_set_note(GtkWindow *note) {
     clearFrame(GTK_WIDGET(note));
     g_signal_connect(note, "map", G_CALLBACK(onMap), NULL);
     g_signal_connect_after(note, "unmap", G_CALLBACK(onUnmap), NULL);
+    g_signal_connect_after(note, "hide", G_CALLBACK(releaseHiddenSurface), NULL);
     panel = [[EdgePanel alloc] initWithContentRect:edgeFrame(NO, 0)
                                        styleMask:NSWindowStyleMaskBorderless
                                          backing:NSBackingStoreBuffered defer:NO];

@@ -4,6 +4,16 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Mac window updates, December 22
+
+[CI passed](https://github.com/0atxl/stickies/actions/runs/51018270353) for the text and spacing changes in `85d4496`. The subsequent Mac change releases the docked window's graphics surface when GTK hides it. The same editor and note buffers stay loaded. The next opening gets a new surface and frame clock.
+
+On the Grok Apple Silicon VM with GTK 4.24.2, the build and signature check passed. Startup showed only the marker and logged no warnings. Today opened at 370 × 370, shrank to 268 × 252 and reopened at that size after Escape. The drag back to the original size missed. No `gdk_surface_thaw_updates` critical appeared. The first visible opening still logged `gdk_frame_timings_presented() called on skipped frame`.
+
+On GTK 4.24.2 only, the Mac prototype defers the surface's presentation callback until GTK draws a frame. A layout pass without drawing no longer requests a presentation. The workaround depends on how that release registers the surface's after-paint callback. Recheck the logs when upgrading GTK.
+
+The Grok Mac rebuilt and verified the signature with the workaround. Both runtime logs stayed empty through idle startup, opening Today, restoring 370 × 370 with the lower-left grip, hiding with Escape and reopening. The note reopened at (874, 194) with the same size and checklist. DeviceHub stayed frontmost and the check did not include typing. Before this build, AppleScript quit returned `-128` twice for the previous process. The VM used SIGTERM to stop it and confirmed the notes lock was free.
+
 ## Mac text and note controls, December 22
 
 Small letters lost their top strokes on a 1× Mac display. The prototype now loads the bundled fonts into a FreeType font map before GTK starts. If the map or fonts are unavailable, the app logs a warning and keeps the system default. AppKit still draws the native strip.
