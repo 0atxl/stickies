@@ -55,5 +55,6 @@ For a local build, install Xcode Command Line Tools, Rust stable via rustup, and
 10. With TextEdit active, press Option-Command-N and type immediately. Check that one draft opens and receives the title. Press Escape, then type in TextEdit without clicking. Try New Note from the menu. Choose Settings twice and check that the drawer stays open. Choose All Notes to return to the list. Quit Stickies from the menu and check that the icon disappears.
 11. Check all four edges and a noncentral position. Hover, click a tab and check the editor opens inward. Resize a bottom-docked note and check the lower edge stays fixed. Relaunch and check the last edge and position.
 12. Toggle Launch at login and check the registration in macOS. Restore the original setting. A fresh sign-in is a separate check.
+13. On a 1× display, open Settings with the Edge and Position rows fully visible. Check the top strokes in Top, Center and Bottom. In Playful with the default font, compare a three-line checklist at 370 × 370 and 268 × 240. All three short lines should fit above the control bar. Check that the bar stays centered with a clear gap above the wavy outline. Restore the original size.
 
 The native strip uses one screen, Classic tabs and the bar marker. Search opens in All Notes. Dragging the marker to a custom position is not available on Mac.

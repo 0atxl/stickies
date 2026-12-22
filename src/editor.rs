@@ -211,6 +211,25 @@ impl Editor {
         crate::text_editing::bind_history(&body, move || weak_session.upgrade());
         content.append(&scroll);
         content.append(&controls.root);
+        let content: gtk::Widget = if cfg!(target_os = "macos") {
+            use adw::prelude::BreakpointBinExt;
+
+            // Fit three checklist rows at minimum height without shrinking the controls.
+            let short =
+                adw::Breakpoint::new(adw::BreakpointCondition::parse("max-height: 260px").unwrap());
+            short.add_setter(&content, "spacing", Some(&2.to_value()));
+            short.add_setter(&body, "top-margin", Some(&0.to_value()));
+            short.add_setter(&body, "bottom-margin", Some(&0.to_value()));
+            let bin = adw::BreakpointBin::builder()
+                .width_request(MIN_WIDTH)
+                .height_request(MIN_HEIGHT)
+                .child(&content)
+                .build();
+            bin.add_breakpoint(short);
+            bin.upcast()
+        } else {
+            content.upcast()
+        };
         sheet.add_overlay(&content);
         sheet.set_measure_overlay(&content, true);
         if !docked {

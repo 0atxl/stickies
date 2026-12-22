@@ -4,6 +4,14 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Mac text and note controls, December 22
+
+Small letters lost their top strokes on a 1× Mac display. The prototype now loads the bundled fonts into a FreeType font map before GTK starts. If the map or fonts are unavailable, the app logs a warning and keeps the system default. AppKit still draws the native strip.
+
+Docked and detached Mac notes use the bottom padding from Linux 0.10.3. Playful reserves 28 points and the other themes reserve 26. The controls remain centered at 228 × 34 points. At 260 points tall or less, Mac notes reduce the gaps around the editor and remove the top and bottom text margins. The font size, checkbox targets and All Notes preview stay the same.
+
+The Grok Apple Silicon VM built and signed the prototype. At 1×, both Top labels in Settings showed the full T. The first 268 × 240 capture cut through the third checklist line. After the spacing change, all three lines fit at 268 × 240 and 370 × 370. Both captures showed 16 pixels of paper between the center of the control bar’s bottom edge and the wavy outline, up from six in the earlier capture. The check ended at 370 × 370. Both runs logged a skipped frame and a GDK critical message from `gdk_surface_thaw_updates`. Neither logged a font fallback.
+
 ## Mac login item and strip placement, December 22
 
 The Mac prototype uses the system login item for the app bundle and reads its status when Settings opens. The switch defaults to off. The Edge and Position controls place the strip on any of the four sides of the visible screen, with three presets per side. An open docked note follows the strip. Resizing keeps the attached side fixed. Detached windows retain their own frames.

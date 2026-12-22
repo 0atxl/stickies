@@ -61,9 +61,30 @@ unsafe extern "C" {
     fn stickies_set_note(window: *mut gtk::ffi::GtkWindow);
 }
 
+// Avoid clipped strokes on small Inter labels at 1x.
+// Give GTK its own FreeType map. AppKit still loads the strip fonts from the bundle.
+fn configure_fonts() -> Result<(), Box<dyn std::error::Error>> {
+    use pango::prelude::FontMapExt;
+
+    let map = pangocairo::FontMap::for_font_type(gtk::cairo::FontType::FontTypeFt)
+        .ok_or("Pango was built without FreeType")?;
+    let executable = std::env::current_exe()?;
+    let contents = executable
+        .parent()
+        .and_then(std::path::Path::parent)
+        .ok_or("Missing app bundle")?;
+    for entry in std::fs::read_dir(contents.join("Resources/Fonts"))? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "ttf") {
+            map.add_font_file(&path)?;
+        }
+    }
+    pangocairo::FontMap::set_default(Some(map.downcast_ref().ok_or("Invalid Cairo font map")?));
+    Ok(())
+}
+
 fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error>> {
     adw::init()?;
-    // AppKit loads the fonts from the bundle. Leave the user's font cache alone.
     gio::resources_register_include!("stickies.gresource")?;
     let dir = glib::home_dir().join("Library/Application Support/Stickies Prototype");
     std::fs::create_dir_all(&dir)?;
@@ -91,14 +112,16 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
 
-    let hit_area = gtk::CssProvider::new();
-    hit_area.load_from_data(
+    let mac_style = gtk::CssProvider::new();
+    mac_style.load_from_data(
         ".inline-check { margin-right: 0; padding: 2px 4px; }
-         window.note-window { background: transparent; box-shadow: none; border: none; outline: none; }",
+         window.note-window { background: transparent; box-shadow: none; border: none; outline: none; }
+         .individual .editor-card { padding-bottom: 26px; }
+         .individual.playful .editor-card { padding-bottom: 28px; }",
     );
     gtk::style_context_add_provider_for_display(
         &gtk::gdk::Display::default().ok_or("No display")?,
-        &hit_area,
+        &mac_style,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
     );
 
@@ -712,6 +735,9 @@ fn main() -> glib::ExitCode {
             editor::MAX_WIDTH,
             editor::MAX_HEIGHT,
         );
+    }
+    if let Err(error) = configure_fonts() {
+        eprintln!("Using the default Mac fonts: {error}");
     }
     glib::set_application_name("Stickies Edge Prototype");
     let application = gtk::Application::builder()
