@@ -1,5 +1,5 @@
 use crate::{
-    app::{NoteColor, NoteId},
+    app::NoteColor,
     appearance,
     config::{Config, Theme},
     note_controls::{NoteControls, Surface},
@@ -13,10 +13,10 @@ use std::{
     time::Duration,
 };
 
-pub const WIDTH: i32 = 320;
-pub const HEIGHT: i32 = 376;
-pub const MIN_WIDTH: i32 = 300;
-pub const MIN_HEIGHT: i32 = 280;
+pub const WIDTH: i32 = 280;
+pub const HEIGHT: i32 = 310;
+pub const MIN_WIDTH: i32 = 268;
+pub const MIN_HEIGHT: i32 = 240;
 pub const MAX_WIDTH: i32 = 640;
 pub const MAX_HEIGHT: i32 = 720;
 
@@ -164,11 +164,21 @@ impl Editor {
         });
         controls.bind_checklist(&body);
         let emoji_config = config.clone();
+        let emoji_pages = controls.pages.downgrade();
         crate::text_editing::bind_emoji_placement(
             &title,
             &body,
             &sheet,
-            &controls.popovers(),
+            move || {
+                if let Some(pages) = emoji_pages.upgrade()
+                    && matches!(
+                        pages.visible_child_name().as_deref(),
+                        Some("color" | "font" | "more")
+                    )
+                {
+                    pages.set_visible_child_name("settings");
+                }
+            },
             move || {
                 if !docked {
                     return gtk::PositionType::Left;
@@ -259,12 +269,10 @@ impl Editor {
         resize.append(&mark);
         sheet.add_overlay(&resize);
         let weak_session = Rc::downgrade(&session);
-        let selection = crate::text_editing::SelectionTools::new(
-            &body,
-            &controls.pages,
-            move || weak_session.upgrade(),
-            &controls.popovers(),
-        );
+        let selection =
+            crate::text_editing::SelectionTools::new(&body, &controls.pages, move || {
+                weak_session.upgrade()
+            });
         let (font_provider, font_class) = appearance::note_font_provider(
             &root,
             &title,
@@ -300,40 +308,33 @@ impl Editor {
             on_timeout: Box::new(on_timeout),
             stopped: Cell::new(false),
         });
-        // Popovers handle Escape before the containing window receives it.
-        for panel in editor
-            .controls
-            .popovers()
-            .into_iter()
-            .map(|panel| panel.upcast::<gtk::Widget>())
-            .chain(std::iter::once(editor.selection.row.clone().upcast()))
-        {
-            let keys = gtk::EventControllerKey::new();
-            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-            let weak = Rc::downgrade(&editor);
-            keys.connect_key_pressed(move |_, key, _, _| {
-                if let Some(editor) = weak.upgrade() {
-                    if key == gtk::gdk::Key::Escape {
-                        editor.escape();
-                        return glib::Propagation::Stop;
-                    }
-                    editor.activity();
+        // Handle Escape while focus is inside the inline footer pill.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(&editor);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if let Some(editor) = weak.upgrade() {
+                if key == gtk::gdk::Key::Escape {
+                    editor.escape();
+                    return glib::Propagation::Stop;
                 }
-                glib::Propagation::Proceed
-            });
-            panel.add_controller(keys);
-        }
+                editor.activity();
+            }
+            glib::Propagation::Proceed
+        });
+        editor.controls.root.add_controller(keys);
         editor.controls.bind_dismissal(&editor.root);
-        for (button, font) in &editor.controls.fonts {
-            let font = *font;
+        {
             let weak = Rc::downgrade(&editor);
-            button.connect_toggled(move |button| {
+            editor.controls.font_cycle.connect_clicked(move |_| {
                 if let Some(editor) = weak.upgrade()
-                    && button.is_active()
                     && !editor.syncing_style.get()
                 {
                     let mut style = editor.session.style();
-                    style.font = (font != crate::config::Font::Theme).then_some(font);
+                    let next = crate::note_controls::next_font(
+                        style.font.unwrap_or(crate::config::Font::Theme),
+                    );
+                    style.font = (next != crate::config::Font::Theme).then_some(next);
                     editor.session.set_style(style);
                     editor.activity();
                 }
@@ -354,16 +355,17 @@ impl Editor {
                 }
             });
         }
-        for (button, paper) in &editor.controls.patterns {
-            let paper = *paper;
+        {
             let weak = Rc::downgrade(&editor);
-            button.connect_toggled(move |button| {
+            editor.controls.pattern_cycle.connect_clicked(move |_| {
                 if let Some(editor) = weak.upgrade()
-                    && button.is_active()
                     && !editor.syncing_style.get()
                 {
                     let mut style = editor.session.style();
-                    style.paper = Some(paper);
+                    let next = crate::note_controls::next_paper(
+                        style.paper.unwrap_or(crate::config::Paper::Plain),
+                    );
+                    style.paper = Some(next);
                     editor.session.set_style(style);
                     editor.activity();
                 }
@@ -460,10 +462,10 @@ impl Editor {
             });
         }
         editor.root.add_controller(scrolling);
-        for target in std::iter::once(editor.root.clone().upcast::<gtk::Widget>())
-            .chain(editor.controls.popovers().into_iter().map(|p| p.upcast()))
-            .chain(std::iter::once(editor.selection.row.clone().upcast()))
-        {
+        for target in [
+            editor.root.clone().upcast::<gtk::Widget>(),
+            editor.controls.root.clone().upcast(),
+        ] {
             let motion = gtk::EventControllerMotion::new();
             motion.set_propagation_phase(gtk::PropagationPhase::Capture);
             let weak = Rc::downgrade(&editor);
@@ -485,7 +487,8 @@ impl Editor {
         editor
     }
 
-    pub fn id(&self) -> NoteId {
+    #[cfg(test)]
+    pub fn id(&self) -> crate::app::NoteId {
         self.session.id()
     }
     pub fn connect_size_changed(&self, callback: impl Fn() + 'static) {
@@ -578,7 +581,6 @@ impl Editor {
         self.color.set(self.session.color());
         self.background.queue_draw();
         let config = self.resolved.borrow().clone();
-        self.controls.position_more(config.edge);
         self.body.set_pixels_above_lines(1);
         self.body.set_pixels_below_lines(3);
         for (class, enabled) in [
@@ -902,7 +904,7 @@ mod tests {
         assert!(timer(&separate).is_none());
         for target in [
             docked.root.upcast_ref::<gtk::Widget>(),
-            docked.controls.more_popover.upcast_ref(),
+            docked.controls.root.upcast_ref(),
         ] {
             let controllers = target.observe_controllers();
             let motion = (0..controllers.n_items())

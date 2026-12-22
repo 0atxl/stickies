@@ -157,7 +157,7 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         .map(|color| {
             let (r, g, b) = color.fill();
             format!(
-                ".note-tab.{} {{ --tab-fill: rgb({:.0},{:.0},{:.0}); background: var(--tab-fill); color: #202624; }}",
+                ".edge-playful .note-tab.{} {{ --tab-fill: rgb({:.0},{:.0},{:.0}); background-color: var(--tab-fill); color: #202923; }}",
                 color_class(color),
                 r * 255.,
                 g * 255.,
@@ -181,9 +181,9 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         {palette_css}
         {tab_colors}
         .edge-window .note-tab, .edge-window .strip-control, .edge-search, .edge-search * {{ transition: none; animation: none; }}
-        .tab-title {{ font-family: Inter, sans-serif; font-size: 11px; font-weight: 600; }}
+        .tab-title {{ font-family: Inter, sans-serif; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; }}
         .edge-result-color {{ min-width: 8px; min-height: 8px; border-radius: 50%; margin: 0; }}
-        .edge-search {{ font-family: Inter, sans-serif; font-size: 13px; background: {bg}; color: {fg}; border: 1px solid {line}; border-radius: 10px; padding: 8px; }}
+        .edge-search {{ font-family: Inter, sans-serif; font-size: 13px; background: {bg}; color: {fg}; border: 1px solid {line}; border-radius: 12px; padding: 8px; }}
         popover.edge-search-popover, popover.edge-search-popover > contents {{ background: transparent; padding: 0; margin: 0; border: none; box-shadow: none; }}
         .edge-search searchentry {{ min-height: 30px; background: transparent; color: {fg}; border: 1px solid {line}; border-radius: 8px; box-shadow: none; }}
         .edge-search list {{ background: transparent; }}
@@ -201,32 +201,26 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         .individual.minimal {{ --note-ink: #292f36; --rail-bg: #ffffff; --rail-line: #cdd4db; --rail-selected: #dceaff; }}
         .individual.minimal-dark {{ --note-ink: #edf1f5; --rail-bg: #23262b; --rail-line: #424a55; --rail-selected: #37414d; }}
         .individual.playful {{ --note-ink: #202923; --rail-bg: #fffefe; --rail-line: #e6e1e5; --rail-selected: #d8f4e2; }}
-        .individual .editor-card {{ color: var(--note-ink); padding: 26px 26px 28px 30px; }}
+        .individual .editor-card {{ color: var(--note-ink); padding: 20px 18px 18px; }}
         .individual .icon-control {{ border-radius: 8px; }}
         .individual .editor-title {{ font-size: 23px; }}
         .individual.minimal .editor-title {{ font-size: 20px; font-weight: 600; }}
         .individual .note-resize-grip {{ color: var(--note-ink); opacity: 0; }}
         .individual:hover .note-resize-grip {{ opacity: .3; }}
         .individual .editor-body, .individual .editor-body text {{ font-size: 21px; }}
-        .note-controls .text-controls {{ border: 1px solid var(--rail-line); border-radius: 8px; }}
-        .note-controls .text-controls button {{ min-width: 0; min-height: 24px; padding: 3px 6px; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-family: Inter, sans-serif; font-size: 12px; font-weight: 400; }}
-        .note-controls .text-controls button:first-child {{ border-radius: 7px 0 0 7px; }}
-        .note-controls .text-controls button:last-child {{ border-radius: 0 7px 7px 0; }}
-        .note-controls .text-controls button + button {{ border-left: 1px solid var(--rail-line); }}
-        .note-controls .text-controls button:checked {{ background: var(--rail-selected); }}
-        .individual.playful .editor-card {{ padding: 26px 24px 28px; }}
+        .note-controls .text-controls {{ background: alpha(currentColor, .06); border: none; border-radius: 999px; padding: 2px; }}
+        .note-controls .text-controls button {{ min-width: 24px; min-height: 22px; padding: 0; border: 0; border-radius: 999px; background: transparent; box-shadow: none; font-family: Inter, sans-serif; font-size: 11px; font-weight: 600; color: inherit; opacity: .78; }}
+        .note-controls .text-controls button:checked {{ background: var(--rail-bg); box-shadow: 0 1px 2px alpha(black, .12); opacity: 1; }}
         .individual.playful .note-controls {{ --rail-line: #e6e1e5; --rail-selected: #d8f4e2; }}
         .individual.playful .note-controls .text-controls button:checked {{ background: #d8f4e2; color: #202923; }}
 
         .individual.minimal .note-controls {{ --note-ink: #292f36; --rail-line: #cdd4db; --rail-selected: #dceaff; }}
         .individual.minimal-dark .note-controls {{ --note-ink: #edf1f5; --rail-line: #424a55; --rail-selected: #37414d; }}
         .individual.minimal:not(.minimal-dark) {{ --note-ink: #252c34; --rail-bg: #ffffff; --rail-line: #dfe5ec; --rail-selected: #eaf3ff; }}
-        .individual.minimal:not(.minimal-dark) .editor-card {{ padding: 28px 24px 26px; }}
         .individual.minimal:not(.minimal-dark) .note-controls {{ --note-ink: #252c34; --rail-line: #dfe5ec; --rail-selected: #eaf3ff; }}
         .individual.minimal-dark {{ --note-ink: #edf0f4; --rail-bg: #272c32; --rail-line: #414953; --rail-selected: #34465e; }}
-        .individual.minimal-dark .editor-card {{ padding: 28px 24px 26px; }}
         .individual.minimal-dark .note-controls {{ --note-ink: #edf0f4; --rail-line: #414953; --rail-selected: #34465e; }}
-        .individual.minimal-dark .note-controls .text-controls button:checked {{ background: #34465e; }}
+        .individual.minimal-dark .note-controls .text-controls button:checked {{ background: #34465e; color: #edf0f4; }}
         .inline-check {{ min-width: 0; min-height: 0; color: inherit; padding: 0; margin: 0 8px 0 0; }}
         .inline-check check, .inline-check check:checked {{
           min-width: 16px; min-height: 16px; padding: 0; margin: 0; -gtk-icon-size: 15px;
@@ -235,12 +229,17 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         }}
         .inline-check check:hover {{ background: alpha(currentColor, .06); }}
         .inline-check:focus-visible check {{ box-shadow: 0 0 0 2px alpha(currentColor, .22); }}
-        .note-footer {{ font-family: Inter, sans-serif; font-size: 13px; background: var(--rail-bg); color: var(--note-ink); border: none; border-radius: 22px; padding: 2px 6px; box-shadow: 0 1px 4px alpha(black, .10); }}
+        .note-footer {{ font-family: Inter, sans-serif; font-size: 12.5px; background: var(--rail-bg); color: var(--note-ink); border: 1px solid alpha(var(--note-ink), .10); border-radius: 999px; padding: 2px 5px; box-shadow: 0 2px 8px alpha(black, .10), 0 1px 2px alpha(black, .06); }}
         .note-drag-handle {{ padding: 0; }}
         .note-drag-grip {{ background: alpha(var(--note-ink), .30); border-radius: 2px; }}
         .note-drag-handle:hover .note-drag-grip {{ background: alpha(var(--note-ink), .50); }}
-        .note-footer button {{ min-width: 24px; min-height: 24px; padding: 4px; border: none; border-radius: 7px; background: transparent; box-shadow: none; color: inherit; opacity: .85; }}
-        .note-footer menubutton {{ padding: 0; }}
+        .note-footer button {{ min-width: 28px; min-height: 28px; padding: 0; border: none; border-radius: 999px; background: transparent; box-shadow: none; color: inherit; opacity: .85; font-weight: 600; }}
+        .note-footer .pill-back {{ min-width: 22px; min-height: 22px; opacity: .58; }}
+        .note-footer .pill-cycle {{ min-width: 0; min-height: 26px; padding: 0 7px; border-radius: 999px; background: alpha(currentColor, .06); font-weight: 400; opacity: 1; }}
+        .note-footer .pill-cycle-icon {{ min-width: 0; min-height: 26px; padding: 0 5px; border-radius: 999px; background: alpha(currentColor, .06); opacity: 1; }}
+        .note-footer .note-more .icon-control {{ min-width: 26px; min-height: 26px; }}
+        .note-footer .cycle-icon {{ opacity: .5; -gtk-icon-size: 12px; }}
+        .note-footer .pill-divider {{ min-width: 1px; min-height: 16px; margin: 5px 2px; background: var(--rail-line); }}
         .current-color-dot {{ border-radius: 50%; border: 1px solid alpha(currentColor, .18); }}
         .note-popover contents {{ background: var(--rail-bg); color: var(--note-ink); border: 1px solid var(--rail-line); border-radius: 15px; padding: 10px; box-shadow: 0 4px 12px alpha(black, .10); font-family: Inter, sans-serif; font-size: 12px; }}
         .note-popover > arrow {{ min-width: 10px; min-height: 6px; background: var(--rail-bg); border: 1px solid var(--rail-line); }}
@@ -250,34 +249,23 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         popover.note-emoji .emoji-searchbar, popover.note-emoji .emoji-toolbar {{ padding: 4px; border-spacing: 2px; }}
         popover.note-emoji .emoji-section {{ min-width: 18px; min-height: 20px; padding: 2px; -gtk-icon-size: 14px; }}
         popover.note-emoji searchentry {{ font-size: 13px; min-height: 28px; padding: 2px 6px; }}
-        .selection-tools button {{ min-width: 24px; min-height: 24px; padding: 4px; background: transparent; border: none; box-shadow: none; color: inherit; opacity: .85; }}
-        .selection-tools .selection-divider {{ min-width: 1px; margin: 4px 2px; background: var(--rail-line); }}
-        .note-more > button, .note-more > checkbutton {{ background: transparent; border: none; box-shadow: none; border-radius: 6px; padding: 4px 8px; min-height: 24px; color: inherit; }}
-        .note-footer button:hover, .note-more > button:hover, .note-more > checkbutton:hover, .note-controls button:hover, .pattern-choices button:hover, .selection-tools button:hover {{ background-color: alpha(currentColor, .08); }}
+        .selection-tools button {{ min-width: 28px; min-height: 28px; padding: 0; background: transparent; border: none; border-radius: 999px; box-shadow: none; color: inherit; opacity: .85; }}
+        .selection-tools .selection-divider {{ min-width: 1px; margin: 5px 2px; background: var(--rail-line); }}
+        .note-footer button:hover, .note-controls button:hover, .selection-tools button:hover {{ background-color: alpha(currentColor, .08); opacity: 1; }}
         .note-footer button:checked, .selection-tools button:checked {{ background-color: var(--rail-selected); opacity: 1; }}
-        .note-controls .color-swatch:hover {{ box-shadow: inset 0 0 0 20px alpha(black, .08); }}
-        .font-choices button {{ min-width: 152px; min-height: 24px; padding: 4px 8px; border-radius: 6px; background: transparent; border: none; box-shadow: none; }}
-        .font-choices button:checked {{ background: var(--rail-selected); }}
-        .note-controls .text-controls button.small {{ font-size: 12px; }}
-        .note-controls .text-controls button.medium {{ font-size: 15px; }}
-        .note-controls .text-controls button.large {{ font-size: 18px; }}
-        .note-actions button, .palette-expand {{ background: transparent; color: inherit; border: 0; border-radius: 8px; box-shadow: none; padding: 4px; min-height: 24px; min-width: 24px; }}
-        .note-actions button:hover, .palette-expand:checked {{ background: var(--rail-selected); }}
-        .note-more > .delete-action {{ color: #b43c36; }}
-        .minimal-dark .note-more > .delete-action {{ color: #ff958e; }}
+        .note-footer .color-swatch:hover {{ box-shadow: inset 0 0 0 17px alpha(black, .08); }}
+        .note-footer .palette-expand {{ min-width: 22px; min-height: 22px; padding: 0; font-size: 13px; font-weight: 600; border-radius: 999px; background: alpha(currentColor, .06); }}
+        .note-footer .palette-expand:checked {{ background: var(--rail-selected); }}
+        .note-footer .delete-action {{ color: #b43c36; }}
+        .minimal-dark .note-footer .delete-action {{ color: #ff958e; }}
         .save-error {{ color: {error}; }}
         .note-popover button:focus-visible {{ outline: 2px solid currentColor; outline-offset: -2px; }}
         /* Keyboard focus only: pointer focus keeps the bare controls. */
         .individual button:focus-visible, .management button:focus-visible,
         .management switch:focus-visible, .management link:focus-visible {{ outline: 2px solid currentColor; outline-offset: -2px; }}
-        .note-more separator {{ margin: 5px 2px; background: var(--rail-line); min-height: 1px; }}
-        .note-more .list-choices {{ margin-top: 6px; margin-bottom: 4px; }}
-        .note-more .list-choices button {{ min-height: 24px; padding: 4px; border-radius: 6px; background: transparent; border: none; box-shadow: none; }}
-        .note-more .list-choices button:hover {{ background: alpha(currentColor, .08); }}
-        .pattern-choices button {{ min-width: 0; min-height: 0; padding: 4px; border-radius: 6px; background: transparent; border: none; box-shadow: none; color: inherit; }}
-        .pattern-choices button:checked {{ background: var(--rail-selected); }}
-        .note-controls .color-swatch {{ min-width: 30px; min-height: 30px; padding: 0; border-radius: 50%; color: #23262b; border: 1px solid alpha(currentColor, .10); box-shadow: none; }}
-        .individual:not(.minimal):not(.playful):not(.notebook) .editor-card {{ padding: 28px 24px 26px 32px; }}
+        .note-footer .color-swatch {{ min-width: 17px; min-height: 17px; padding: 0; border-radius: 50%; color: #23262b; border: none; box-shadow: inset 0 0 0 1px alpha(black, .12); font-size: 10px; font-weight: 700; opacity: 1; }}
+        .note-footer .color-swatch:checked {{ box-shadow: 0 0 0 1.5px var(--rail-bg), 0 0 0 3px var(--note-ink); }}
+        .individual:not(.minimal):not(.playful):not(.notebook) .editor-card > :not(.note-footer) {{ margin-left: 6px; }}
         .individual:not(.minimal):not(.playful):not(.notebook) .note-controls {{ --rail-selected: #ffe4c4; }}
         .note-popover button {{ opacity: 1; }}
         .note-controls .color-swatch:disabled {{ opacity: .4; }}
@@ -369,12 +357,12 @@ pub fn paper_background_for(
             let fill = gtk::cairo::LinearGradient::new(0., 0., w * 0.35, h);
             fill.add_color_stop_rgb(
                 0.,
-                r + (1. - r) * 0.20,
-                g + (1. - g) * 0.20,
-                b + (1. - b) * 0.20,
+                r + (1. - r) * 0.08,
+                g + (1. - g) * 0.08,
+                b + (1. - b) * 0.08,
             );
             fill.add_color_stop_rgb(0.65, r, g, b);
-            fill.add_color_stop_rgb(1., r * 0.985, g * 0.985, b * 0.985);
+            fill.add_color_stop_rgb(1., r * 0.975, g * 0.975, b * 0.975);
             let _ = cr.set_source(&fill);
         } else {
             cr.set_source_rgba(r, g, b, a);
@@ -482,12 +470,17 @@ pub(super) fn note_outline(cr: &gtk::cairo::Context, w: f64, h: f64, config: &Co
     } else {
         18.
     };
+    let radius = if config.theme == Theme::Minimal {
+        (20., 20.)
+    } else {
+        (18., bottom)
+    };
     sheet_path(
         cr,
         w,
         h,
         shape,
-        (18., bottom),
+        radius,
         config.theme == Theme::Playful,
         seed,
     );

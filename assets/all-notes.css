@@ -31,6 +31,8 @@
   background: transparent; color: var(--ink); box-shadow: none; border-radius: 6px;
 }
 .management menubutton.icon-control { padding: 0; }
+.management .note-footer .icon-control { min-width: 28px; min-height: 28px; padding: 0; }
+.management .note-footer .note-more .icon-control { min-width: 26px; min-height: 26px; }
 .management button:disabled { opacity: .4; }
 .management popover > contents { background: var(--rail-bg); color: var(--note-ink); border: 1px solid var(--rail-line); border-radius: 15px; padding: 10px; box-shadow: 0 4px 12px alpha(black, .10); }
 .management popover > arrow { background: var(--rail-bg); border: 1px solid var(--rail-line); }
@@ -239,3 +241,5 @@
 .management.minimal-dark { --rail-bg: #272c32; --note-ink: #edf0f4; --rail-line: #414953; --rail-selected: #34465e; }
 .management .setting-row .setting-label { font-size: 12px; font-weight: 400; }
 .management .setting-row { min-height: 28px; }
+.management .sort-toggle { min-height: 28px; padding: 0 10px; border-radius: 8px; background: var(--selected); border: 1px solid var(--hairline); box-shadow: none; font-size: 12px; font-weight: 600; color: var(--ink); }
+.management .sort-toggle:hover { background-color: alpha(var(--ink), .08); }

@@ -1,10 +1,97 @@
 use crate::{
     app::NoteColor,
     appearance,
-    config::{Font, NoteStyle, NoteTextSize, Paper, ScreenEdge, Theme},
-    ui_assets,
+    config::{Font, NoteStyle, NoteTextSize, Paper, Theme},
+    motion, ui_assets,
 };
 use gtk::prelude::*;
+use std::{
+    cell::Cell,
+    f64::consts::{FRAC_PI_4, PI},
+    rc::Rc,
+};
+
+const MORPH_MS: u32 = 180;
+
+fn animations_enabled() -> bool {
+    gtk::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations())
+}
+
+#[derive(Clone, Copy)]
+struct Stroke {
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    width: f64,
+    alpha: f64,
+}
+
+impl Stroke {
+    fn line(x1: f64, y1: f64, x2: f64, y2: f64, width: f64, alpha: f64) -> Self {
+        Self {
+            x1,
+            y1,
+            x2,
+            y2,
+            width,
+            alpha,
+        }
+    }
+
+    fn point(x: f64, y: f64, width: f64, alpha: f64) -> Self {
+        Self::line(x, y, x, y, width, alpha)
+    }
+
+    fn lerp(self, other: Self, t: f64) -> Self {
+        let mix = |a: f64, b: f64| a + (b - a) * t;
+        Self {
+            x1: mix(self.x1, other.x1),
+            y1: mix(self.y1, other.y1),
+            x2: mix(self.x2, other.x2),
+            y2: mix(self.y2, other.y2),
+            width: mix(self.width, other.width),
+            alpha: mix(self.alpha, other.alpha),
+        }
+    }
+}
+
+fn paper_strokes(paper: Paper) -> [Stroke; 6] {
+    match paper {
+        Paper::Plain => [
+            Stroke::line(2.5, 2.5, 15.5, 2.5, 1.3, 0.85),
+            Stroke::point(9., 7., 1.3, 0.),
+            Stroke::line(2.5, 11.5, 15.5, 11.5, 1.3, 0.85),
+            Stroke::line(2.5, 2.5, 2.5, 11.5, 1.3, 0.85),
+            Stroke::point(9., 7., 1.3, 0.),
+            Stroke::line(15.5, 2.5, 15.5, 11.5, 1.3, 0.85),
+        ],
+        Paper::Dots => [
+            Stroke::point(4., 4.5, 2.2, 0.88),
+            Stroke::point(9., 4.5, 2.2, 0.88),
+            Stroke::point(14., 4.5, 2.2, 0.88),
+            Stroke::point(4., 9.5, 2.2, 0.88),
+            Stroke::point(9., 9.5, 2.2, 0.88),
+            Stroke::point(14., 9.5, 2.2, 0.88),
+        ],
+        Paper::Grid => [
+            Stroke::line(2., 3.5, 16., 3.5, 1.25, 0.85),
+            Stroke::line(2., 7., 16., 7., 1.25, 0.85),
+            Stroke::line(2., 10.5, 16., 10.5, 1.25, 0.85),
+            Stroke::line(5., 2., 5., 12., 1.25, 0.85),
+            Stroke::line(9., 2., 9., 12., 1.25, 0.85),
+            Stroke::line(13., 2., 13., 12., 1.25, 0.85),
+        ],
+        Paper::Ruled => [
+            Stroke::line(2., 3.5, 16., 3.5, 1.3, 0.85),
+            Stroke::line(2., 7., 16., 7., 1.3, 0.85),
+            Stroke::line(2., 10.5, 16., 10.5, 1.3, 0.85),
+            Stroke::point(5., 7., 1.3, 0.),
+            Stroke::point(9., 7., 1.3, 0.),
+            Stroke::point(13., 7., 1.3, 0.),
+        ],
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Surface {
@@ -13,23 +100,97 @@ pub enum Surface {
     Preview,
 }
 
-// Shared footer presentation; the owning editor wires the existing handlers.
+pub fn next_font(current: Font) -> Font {
+    match current {
+        Font::Handwritten => Font::Grotesk,
+        Font::Grotesk => Font::Mono,
+        Font::Mono => Font::Kalam,
+        Font::Kalam => Font::Theme,
+        Font::Theme => Font::Handwritten,
+    }
+}
+
+pub fn next_paper(current: Paper) -> Paper {
+    match current {
+        Paper::Plain => Paper::Dots,
+        Paper::Dots => Paper::Grid,
+        Paper::Grid => Paper::Ruled,
+        Paper::Ruled => Paper::Plain,
+    }
+}
+
+fn paper_name(paper: Paper) -> &'static str {
+    match paper {
+        Paper::Plain => "Plain",
+        Paper::Dots => "Dots",
+        Paper::Grid => "Grid",
+        Paper::Ruled => "Ruled",
+    }
+}
+
+fn font_display(font: Font, theme: Theme) -> (&'static str, &'static str, bool) {
+    match font {
+        Font::Handwritten => ("Virgil", "Virgil 3 YOFF", false),
+        Font::Grotesk => ("Inter", "Inter", false),
+        Font::Mono => ("Mono", "JetBrains Mono", false),
+        Font::Kalam => ("Kalam", "Kalam", false),
+        Font::Theme => match theme {
+            Theme::Minimal => ("Inter", "Inter", true),
+            Theme::Playful => ("Kalam", "Kalam", true),
+            Theme::Notebook => ("Kevin Sans", "Kevin Sans", true),
+            Theme::Paper => ("Virgil", "Virgil 3 YOFF", true),
+        },
+    }
+}
+
+fn footer_button(label: &str) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.add_css_class("footer-button");
+    button.set_tooltip_text(Some(label));
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
+    button
+}
+
+fn back_button(pages: &gtk::Stack) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.add_css_class("pill-back");
+    button.set_child(Some(&ui_assets::image("close")));
+    button.set_tooltip_text(Some("Back"));
+    button.update_property(&[gtk::accessible::Property::Label("Back")]);
+    button.set_valign(gtk::Align::Center);
+    let weak = pages.downgrade();
+    button.connect_clicked(move |_| {
+        if let Some(pages) = weak.upgrade() {
+            pages.set_visible_child_name("settings");
+        }
+    });
+    button
+}
+
+fn pill_divider() -> gtk::Box {
+    let divider = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    divider.add_css_class("pill-divider");
+    divider
+}
+
+fn is_inline_menu(name: Option<&str>) -> bool {
+    matches!(name, Some("color" | "font" | "more"))
+}
+
+// Shared inline-morphing footer pill; the owning editor wires the handlers.
 pub struct NoteControls {
     pub root: gtk::Box,
     pub pages: gtk::Stack,
-    normal: gtk::Box,
-    pub color: gtk::MenuButton,
-    pub text: gtk::MenuButton,
+    pub color: gtk::Button,
+    pub text: gtk::Button,
     pub checklist: gtk::ToggleButton,
     pub pin: gtk::ToggleButton,
     pub popout: Option<gtk::Button>,
-    pub more: gtk::MenuButton,
-    pub color_popover: gtk::Popover,
-    pub text_popover: gtk::Popover,
-    pub more_popover: gtk::Popover,
+    pub more: gtk::Button,
+    pub font_cycle: gtk::Button,
     pub sizes: Vec<(gtk::ToggleButton, NoteTextSize)>,
     pub colors: Vec<(gtk::ToggleButton, NoteColor)>,
-    pub patterns: Vec<(gtk::ToggleButton, Paper)>,
+    pub pattern_cycle: gtk::Button,
     pub bullet: Option<gtk::Button>,
     pub numbered: Option<gtk::Button>,
     pub separate: Option<gtk::Button>,
@@ -38,48 +199,47 @@ pub struct NoteControls {
     pub restore: Option<gtk::Button>,
     pub delete: gtk::Button,
     #[cfg(target_os = "windows")]
-    pub capture_exclusion: Option<gtk::CheckButton>,
+    pub capture_exclusion: Option<gtk::ToggleButton>,
     color_dot: gtk::Box,
+    font_label: gtk::Label,
+    current_paper: Cell<Paper>,
+    pattern_strokes: Rc<Cell<[Stroke; 6]>>,
+    pattern_motion: Rc<motion::Motion>,
+    pattern_area: gtk::DrawingArea,
+    color_expand: gtk::ToggleButton,
+    secondary_colors: Vec<gtk::ToggleButton>,
     surface: Surface,
-    pub fonts: Vec<(gtk::ToggleButton, Font)>,
-}
-
-fn popup(button: &gtk::MenuButton, child: &impl IsA<gtk::Widget>) -> gtk::Popover {
-    let popup = gtk::Popover::new();
-    popup.add_css_class("note-popover");
-    popup.set_autohide(false);
-    popup.set_has_arrow(false);
-    popup.set_position(gtk::PositionType::Top);
-    popup.set_child(Some(child));
-    button.set_popover(Some(&popup));
-    popup
-}
-
-fn menu(label: &str) -> gtk::MenuButton {
-    let button = gtk::MenuButton::new();
-    button.add_css_class("footer-button");
-    button.set_direction(gtk::ArrowType::None);
-    button.set_tooltip_text(Some(label));
-    button.update_property(&[gtk::accessible::Property::Label(label)]);
-    button
 }
 
 impl NoteControls {
     pub fn new(surface: Surface) -> Self {
         let s = crate::edge_surface::scale_px;
-        let root = gtk::Box::new(gtk::Orientation::Horizontal, s(8));
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         root.add_css_class("note-footer");
         root.set_widget_name("note-footer");
-        root.set_height_request(s(44));
+        root.set_size_request(s(228), s(34));
         root.set_halign(gtk::Align::Center);
+
         let pages = gtk::Stack::new();
         pages.set_transition_type(gtk::StackTransitionType::None);
-        pages.set_hhomogeneous(false);
+        pages.set_hhomogeneous(true);
         pages.set_vhomogeneous(true);
-        let normal = gtk::Box::new(gtk::Orientation::Horizontal, s(8));
+        pages.set_hexpand(true);
+
+        let normal = gtk::Box::new(
+            gtk::Orientation::Horizontal,
+            if surface == Surface::Preview {
+                s(4)
+            } else {
+                s(6)
+            },
+        );
+        normal.set_halign(gtk::Align::Center);
+        normal.set_valign(gtk::Align::Center);
         pages.add_named(&normal, Some("settings"));
         root.append(&pages);
-        let color = menu("Color");
+
+        let color = footer_button("Color");
         let color_dot = {
             let dot = gtk::Box::new(gtk::Orientation::Vertical, 0);
             dot.add_css_class("current-color-dot");
@@ -90,7 +250,7 @@ impl NoteControls {
             dot
         };
         let text = {
-            let button = menu("Font");
+            let button = footer_button("Font");
             button.set_label("Aa");
             button
         };
@@ -106,12 +266,12 @@ impl NoteControls {
             },
         );
         pin.set_child(Some(&ui_assets::image("pin")));
-        let more = menu("More");
-        more.set_child(Some(&ui_assets::image("more")));
         let popout = (surface == Surface::Preview).then(|| ui_assets::icon("popout", "Pop out"));
-        for button in [&color, &text] {
-            normal.append(button);
-        }
+        let more = footer_button("More");
+        more.set_child(Some(&ui_assets::image("more")));
+
+        normal.append(&color);
+        normal.append(&text);
         normal.append(&checklist);
         if surface != Surface::Detached {
             normal.append(&pin);
@@ -123,95 +283,22 @@ impl NoteControls {
         }
         normal.append(&more);
 
-        let mut sizes = Vec::new();
-        let mut fonts = Vec::new();
-        let text_popover = {
-            let typography = gtk::Box::new(gtk::Orientation::Vertical, s(8));
-            typography.add_css_class("note-controls");
-            let size_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            size_row.add_css_class("text-controls");
-            size_row.set_homogeneous(true);
-            for (size, class, tooltip) in [
-                (NoteTextSize::Small, "small", "Small text"),
-                (NoteTextSize::Medium, "medium", "Medium text"),
-                (NoteTextSize::Large, "large", "Large text"),
-            ] {
-                let button = gtk::ToggleButton::with_label("A");
-                button.add_css_class(class);
-                button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
-                button.set_tooltip_text(Some(tooltip));
-                if let Some((first, _)) = sizes.first() {
-                    button.set_group(Some(first));
-                }
-                size_row.append(&button);
-                sizes.push((button, size));
-            }
-            let families = gtk::Box::new(gtk::Orientation::Vertical, s(2));
-            families.add_css_class("font-choices");
-            for (font, name) in [
-                (Font::Handwritten, "Virgil"),
-                (Font::Grotesk, "Inter"),
-                (Font::Mono, "JetBrains Mono"),
-                (Font::Kalam, "Kalam"),
-            ] {
-                let button = gtk::ToggleButton::new();
-                let sample = gtk::Label::new(Some(name));
-                sample.set_xalign(0.);
-                sample.set_hexpand(true);
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, s(12));
-                row.append(&sample);
-                let tick = gtk::Label::new(Some("✓"));
-                button
-                    .bind_property("active", &tick, "visible")
-                    .sync_create()
-                    .build();
-                row.append(&tick);
-                button.set_child(Some(&row));
-                button.set_tooltip_text(Some(name));
-                button.update_property(&[gtk::accessible::Property::Label(name)]);
-                let mut description =
-                    gtk::pango::FontDescription::from_string(if font == Font::Handwritten {
-                        "Virgil 3 YOFF"
-                    } else {
-                        name
-                    });
-                description.set_absolute_size(
-                    15. * crate::edge_surface::ui_scale() * gtk::pango::SCALE as f64,
-                );
-                let attributes = gtk::pango::AttrList::new();
-                attributes.insert(gtk::pango::AttrFontDesc::new(&description));
-                sample.set_attributes(Some(&attributes));
-                if let Some((first, _)) = fonts.first() {
-                    button.set_group(Some(first));
-                }
-                families.append(&button);
-                fonts.push((button, font));
-            }
-            let default_font = gtk::ToggleButton::new();
-            default_font.set_child(Some(&ui_assets::image("restore")));
-            default_font.update_property(&[gtk::accessible::Property::Label("Use theme font")]);
-            default_font.set_tooltip_text(Some("Use the active theme's default font"));
-            if let Some((first, _)) = fonts.first() {
-                default_font.set_group(Some(first));
-            }
-            fonts.push((default_font.clone(), Font::Theme));
-            typography.append(&families);
-            size_row.append(&default_font);
-            typography.append(&size_row);
-            popup(&text, &typography)
-        };
+        // Inline color page: 8 swatches + '+' toggle for the other 8 + back.
         let mut colors = Vec::new();
-        let color_popover = {
-            let grid = gtk::Grid::new();
-            grid.add_css_class("note-controls");
-            grid.set_row_spacing(s(6) as u32);
-            grid.set_column_spacing(s(6) as u32);
-            let expand = gtk::ToggleButton::new();
-            expand.add_css_class("palette-expand");
-            expand.set_child(Some(&ui_assets::image("more")));
-            expand.set_tooltip_text(Some("More colors"));
-            expand.update_property(&[gtk::accessible::Property::Label("More colors")]);
-            grid.attach(&expand, 4, 0, 1, 2);
+        let mut primary_colors = Vec::new();
+        let mut secondary_colors = Vec::new();
+        let color_expand = gtk::ToggleButton::new();
+        let color_page = {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, s(2));
+            row.add_css_class("pill-page");
+            row.add_css_class("note-controls");
+            row.set_hexpand(true);
+            row.set_halign(gtk::Align::Fill);
+            row.set_valign(gtk::Align::Center);
+            let swatches = gtk::Box::new(gtk::Orientation::Horizontal, s(3));
+            swatches.set_hexpand(true);
+            swatches.set_halign(gtk::Align::Center);
+            swatches.set_valign(gtk::Align::Center);
             use NoteColor::*;
             let primary = [Green, Yellow, Pink, Blue, Purple, Orange, Teal, Indigo];
             let extra = NoteColor::ALL.into_iter().filter(|c| !primary.contains(c));
@@ -221,121 +308,281 @@ impl NoteControls {
                 button.add_css_class(&appearance::color_class(value));
                 button.set_tooltip_text(Some(value.label()));
                 button.update_property(&[gtk::accessible::Property::Label(value.label())]);
-                if index >= primary.len() {
-                    expand
-                        .bind_property("active", &button, "visible")
-                        .sync_create()
-                        .build();
+                button.set_valign(gtk::Align::Center);
+                if index < primary.len() {
+                    primary_colors.push(button.clone());
+                } else {
+                    button.set_visible(false);
+                    secondary_colors.push(button.clone());
                 }
-                grid.attach(&button, index as i32 % 4, index as i32 / 4, 1, 1);
+                swatches.append(&button);
                 colors.push((button, value));
             }
-            // Reveal the second half on open if it contains the saved selection.
-            let secondary: Vec<_> = colors
-                .iter()
-                .skip(primary.len())
-                .map(|(button, _)| button.clone())
-                .collect();
-            grid.connect_map(move |_| {
-                expand.set_active(secondary.iter().any(|button| button.is_active()));
+            let expand_angle = Rc::new(Cell::new(0.));
+            let expand_motion = Rc::new(motion::Motion::new(0.));
+            let expand_icon = plus_morph_icon(expand_angle.clone());
+            color_expand.add_css_class("palette-expand");
+            color_expand.set_child(Some(&expand_icon));
+            color_expand.set_tooltip_text(Some("More colors"));
+            color_expand.update_property(&[gtk::accessible::Property::Label("More colors")]);
+            color_expand.set_valign(gtk::Align::Center);
+            let p_list = primary_colors.clone();
+            let s_list = secondary_colors.clone();
+            color_expand.connect_toggled(move |expand| {
+                let show_extra = expand.is_active();
+                for button in &p_list {
+                    button.set_visible(!show_extra);
+                }
+                for button in &s_list {
+                    button.set_visible(show_extra);
+                }
+                expand.set_tooltip_text(Some(if show_extra {
+                    "Primary colors"
+                } else {
+                    "More colors"
+                }));
+                let target = if show_extra { FRAC_PI_4 } else { 0. };
+                let angle_cell = expand_angle.clone();
+                let icon_draw = expand_icon.downgrade();
+                let enabled = expand_icon.is_mapped() && animations_enabled();
+                expand_motion.animate(
+                    &expand_icon,
+                    target,
+                    MORPH_MS,
+                    enabled,
+                    move |value| {
+                        angle_cell.set(value);
+                        if let Some(icon) = icon_draw.upgrade() {
+                            icon.queue_draw();
+                        }
+                    },
+                    || {},
+                );
             });
-            popup(&color, &grid)
+            swatches.append(&color_expand);
+            row.append(&swatches);
+            row.append(&back_button(&pages));
+            row
         };
-        let commands = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        commands.add_css_class("note-more");
-        let mut patterns: Vec<(gtk::ToggleButton, Paper)> = Vec::new();
+        pages.add_named(&color_page, Some("color"));
+
+        // Inline font page: live click-cycle font button + S/M/L segment + back.
+        let mut sizes = Vec::new();
+        let font_label = gtk::Label::new(Some("Virgil"));
+        let font_cycle = {
+            let button = gtk::Button::new();
+            button.add_css_class("pill-cycle");
+            button.set_width_request(s(94));
+            button.set_valign(gtk::Align::Center);
+            let inner = gtk::Box::new(gtk::Orientation::Horizontal, s(5));
+            font_label.set_xalign(0.);
+            font_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            font_label.set_hexpand(true);
+            inner.append(&font_label);
+            let cue_angle = Rc::new(Cell::new(0.));
+            let cue_target = Rc::new(Cell::new(0.));
+            let cue_motion = Rc::new(motion::Motion::new(0.));
+            let cycle_icon = cycle_cue_icon(cue_angle.clone());
+            inner.append(&cycle_icon);
+            button.set_child(Some(&inner));
+            button.set_tooltip_text(Some("Click to cycle font"));
+            button.update_property(&[gtk::accessible::Property::Label("Cycle font")]);
+            let weak_icon = cycle_icon.downgrade();
+            button.connect_clicked(move |_| {
+                let target = cue_target.get() + PI;
+                cue_target.set(target);
+                let Some(icon) = weak_icon.upgrade() else {
+                    return;
+                };
+                let angle_cell = cue_angle.clone();
+                let icon_draw = weak_icon.clone();
+                let enabled = icon.is_mapped() && animations_enabled();
+                cue_motion.animate(
+                    &icon,
+                    target,
+                    MORPH_MS,
+                    enabled,
+                    move |value| {
+                        angle_cell.set(value);
+                        if let Some(icon) = icon_draw.upgrade() {
+                            icon.queue_draw();
+                        }
+                    },
+                    || {},
+                );
+            });
+            button
+        };
+        let font_page = {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, s(2));
+            row.add_css_class("pill-page");
+            row.add_css_class("note-controls");
+            row.set_hexpand(true);
+            row.set_halign(gtk::Align::Fill);
+            row.set_valign(gtk::Align::Center);
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, s(4));
+            content.set_hexpand(true);
+            content.set_halign(gtk::Align::Center);
+            content.set_valign(gtk::Align::Center);
+            content.append(&font_cycle);
+            content.append(&pill_divider());
+            let size_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            size_row.add_css_class("text-controls");
+            size_row.set_valign(gtk::Align::Center);
+            size_row.set_homogeneous(true);
+            for (size, label, tooltip) in [
+                (NoteTextSize::Small, "S", "Small text"),
+                (NoteTextSize::Medium, "M", "Medium text"),
+                (NoteTextSize::Large, "L", "Large text"),
+            ] {
+                let button = gtk::ToggleButton::with_label(label);
+                button.update_property(&[gtk::accessible::Property::Label(tooltip)]);
+                button.set_tooltip_text(Some(tooltip));
+                if let Some((first, _)) = sizes.first() {
+                    button.set_group(Some(first));
+                }
+                size_row.append(&button);
+                sizes.push((button, size));
+            }
+            content.append(&size_row);
+            row.append(&content);
+            row.append(&back_button(&pages));
+            row
+        };
+        pages.add_named(&font_page, Some("font"));
+
+        // Inline more page: pattern cycle + list tools + actions + delete + back.
+        let current_paper = Cell::new(Paper::Plain);
+        let pattern_strokes = Rc::new(Cell::new(paper_strokes(Paper::Plain)));
+        let pattern_motion = Rc::new(motion::Motion::new(1.));
+        let pattern_area = pattern_sample(pattern_strokes.clone());
+        let pattern_cycle = {
+            let button = gtk::Button::new();
+            button.add_css_class("pill-cycle-icon");
+            button.set_valign(gtk::Align::Center);
+            let inner = gtk::Box::new(gtk::Orientation::Horizontal, s(4));
+            inner.append(&pattern_area);
+            let cue_angle = Rc::new(Cell::new(0.));
+            let cue_target = Rc::new(Cell::new(0.));
+            let cue_motion = Rc::new(motion::Motion::new(0.));
+            let cycle_icon = cycle_cue_icon(cue_angle.clone());
+            inner.append(&cycle_icon);
+            button.set_child(Some(&inner));
+            button.set_tooltip_text(Some("Pattern: Plain (click to cycle)"));
+            button.update_property(&[gtk::accessible::Property::Label("Cycle paper pattern")]);
+            let weak_icon = cycle_icon.downgrade();
+            button.connect_clicked(move |_| {
+                let target = cue_target.get() + PI;
+                cue_target.set(target);
+                let Some(icon) = weak_icon.upgrade() else {
+                    return;
+                };
+                let angle_cell = cue_angle.clone();
+                let icon_draw = weak_icon.clone();
+                let enabled = icon.is_mapped() && animations_enabled();
+                cue_motion.animate(
+                    &icon,
+                    target,
+                    MORPH_MS,
+                    enabled,
+                    move |value| {
+                        angle_cell.set(value);
+                        if let Some(icon) = icon_draw.upgrade() {
+                            icon.queue_draw();
+                        }
+                    },
+                    || {},
+                );
+            });
+            button
+        };
         let mut bullet = None;
         let mut numbered = None;
         let mut separate = None;
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        row.add_css_class("pattern-choices");
-        for (paper, name) in [
-            (Paper::Plain, "Plain"),
-            (Paper::Dots, "Dots"),
-            (Paper::Grid, "Grid"),
-            (Paper::Ruled, "Ruled"),
-        ] {
-            let button = gtk::ToggleButton::new();
-            button.set_tooltip_text(Some(name));
-            button.update_property(&[gtk::accessible::Property::Label(name)]);
-            button.set_child(Some(&pattern_sample(paper)));
-            if let Some((first, _)) = patterns.first() {
-                button.set_group(Some(first));
-            }
-            row.append(&button);
-            patterns.push((button, paper));
-        }
-        commands.append(&row);
-        if surface != Surface::Preview {
-            let lists = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            lists.add_css_class("list-choices");
-            lists.set_homogeneous(true);
-            let bullets = ui_assets::icon("bullets", "Bullet list");
-            let numbers = ui_assets::icon("numbering", "Numbered list");
-            bullets.remove_css_class("icon-control");
-            numbers.remove_css_class("icon-control");
-            lists.append(&bullets);
-            lists.append(&numbers);
-            commands.append(&lists);
-            bullet = Some(bullets);
-            numbered = Some(numbers);
-        }
-        let actions = gtk::Box::new(gtk::Orientation::Horizontal, s(4));
-        actions.add_css_class("note-actions");
-        actions.set_homogeneous(true);
-        commands.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        commands.append(&actions);
         let copy = ui_assets::icon("copy", "Copy text");
         let archive =
             (surface == Surface::Preview).then(|| ui_assets::icon("archive", "Archive note"));
         let restore =
             (surface == Surface::Preview).then(|| ui_assets::icon("restore", "Restore note"));
-        let delete = gtk::Button::new();
-        let delete_row = gtk::Box::new(gtk::Orientation::Horizontal, s(8));
-        delete_row.append(&ui_assets::image("delete"));
-        delete_row.append(&gtk::Label::new(Some("Delete")));
-        delete.set_child(Some(&delete_row));
-        delete.update_property(&[gtk::accessible::Property::Label("Delete note")]);
+        let delete = ui_assets::icon("delete", "Delete note");
         delete.add_css_class("delete-action");
-        actions.append(&copy);
-        if let Some(button) = &archive {
-            actions.append(button);
-        }
-        if let Some(button) = &restore {
-            actions.append(button);
-            button.set_visible(false);
-        }
-        if surface == Surface::Docked {
-            let button = ui_assets::icon("popout", "Pop out");
-            actions.append(&button);
-            separate = Some(button);
-        }
         #[cfg(target_os = "windows")]
         let capture_exclusion = (surface == Surface::Detached).then(|| {
-            let button = gtk::CheckButton::with_label("Exclude this window from capture");
-            button.set_tooltip_text(Some("Only this window and its menus for this session. Other copies of the note remain visible."));
-            commands.append(&button);
+            let button = gtk::ToggleButton::new();
+            button.set_icon_name("view-conceal-symbolic");
+            button.add_css_class("icon-control");
+            button.set_tooltip_text(Some(
+                "Exclude this window from capture (this window only, this session)",
+            ));
+            button.update_property(&[gtk::accessible::Property::Label(
+                "Exclude this window from capture",
+            )]);
             button
         });
-        commands.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        commands.append(&delete);
-        let more_popover = popup(&more, &commands);
-        let panels = [&color_popover, &text_popover, &more_popover];
-        for panel in panels {
-            #[cfg(target_os = "windows")]
+        let more_page = {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, s(2));
+            row.add_css_class("pill-page");
+            row.add_css_class("note-more");
+            row.set_hexpand(true);
+            row.set_halign(gtk::Align::Fill);
+            row.set_valign(gtk::Align::Center);
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, s(1));
+            content.set_hexpand(true);
+            content.set_halign(gtk::Align::Center);
+            content.set_valign(gtk::Align::Center);
+            content.append(&pattern_cycle);
             if surface != Surface::Preview {
-                crate::edge_surface::bind_note_popover(panel);
+                let bullets = ui_assets::icon("bullets", "Bullet list");
+                let numbers = ui_assets::icon("numbering", "Numbered list");
+                content.append(&bullets);
+                content.append(&numbers);
+                bullet = Some(bullets);
+                numbered = Some(numbers);
             }
-            let others: Vec<_> = panels.iter().map(|p| p.downgrade()).collect();
-            panel.connect_visible_notify(move |panel| {
-                if panel.is_visible() {
-                    for other in &others {
-                        if let Some(other) = other.upgrade()
-                            && &other != panel
-                        {
-                            other.popdown();
-                        }
-                    }
+            content.append(&pill_divider());
+            content.append(&copy);
+            if let Some(button) = &archive {
+                content.append(button);
+            }
+            if let Some(button) = &restore {
+                content.append(button);
+                button.set_visible(false);
+            }
+            if surface == Surface::Docked {
+                let button = ui_assets::icon("popout", "Pop out");
+                content.append(&button);
+                separate = Some(button);
+            }
+            #[cfg(target_os = "windows")]
+            if let Some(button) = &capture_exclusion {
+                content.append(button);
+            }
+            content.append(&delete);
+            row.append(&content);
+            row.append(&back_button(&pages));
+            row
+        };
+        pages.add_named(&more_page, Some("more"));
+
+        // Wire default pill buttons to switch inline pages.
+        {
+            let weak_pages = pages.downgrade();
+            let weak_expand = color_expand.downgrade();
+            let secondary = secondary_colors.clone();
+            color.connect_clicked(move |_| {
+                if let Some(expand) = weak_expand.upgrade() {
+                    expand.set_active(secondary.iter().any(|button| button.is_active()));
+                }
+                if let Some(pages) = weak_pages.upgrade() {
+                    pages.set_visible_child_name("color");
+                }
+            });
+        }
+        for (button, name) in [(&text, "font"), (&more, "more")] {
+            let weak_pages = pages.downgrade();
+            button.connect_clicked(move |_| {
+                if let Some(pages) = weak_pages.upgrade() {
+                    pages.set_visible_child_name(name);
                 }
             });
         }
@@ -347,29 +594,27 @@ impl NoteControls {
             .chain(numbered.iter())
             .chain(separate.iter())
         {
-            let weak = more_popover.downgrade();
+            let weak_pages = pages.downgrade();
             button.connect_clicked(move |_| {
-                if let Some(menu) = weak.upgrade() {
-                    menu.popdown();
+                if let Some(pages) = weak_pages.upgrade() {
+                    pages.set_visible_child_name("settings");
                 }
             });
         }
+
         Self {
             root,
             pages,
-            normal,
             color,
             text,
             checklist,
             pin,
             popout,
             more,
-            color_popover,
-            text_popover,
-            more_popover,
+            font_cycle,
             sizes,
             colors,
-            patterns,
+            pattern_cycle,
             bullet,
             numbered,
             separate,
@@ -380,77 +625,52 @@ impl NoteControls {
             #[cfg(target_os = "windows")]
             capture_exclusion,
             color_dot,
+            font_label,
+            current_paper,
+            pattern_strokes,
+            pattern_motion,
+            pattern_area,
+            color_expand,
+            secondary_colors,
             surface,
-            fonts,
         }
     }
-    pub fn popovers(&self) -> Vec<gtk::Popover> {
-        vec![
-            self.color_popover.clone(),
-            self.text_popover.clone(),
-            self.more_popover.clone(),
-        ]
-    }
-    pub fn position_more(&self, edge: ScreenEdge) {
-        if self.surface == Surface::Preview {
-            return;
-        }
-        let left = edge == ScreenEdge::Right || self.surface == Surface::Detached;
-        if left {
-            self.normal
-                .reorder_child_after(&self.more, None::<&gtk::Widget>);
-        } else if self.pin.parent().is_some() {
-            self.normal.reorder_child_after(&self.more, Some(&self.pin));
-        } else {
-            self.normal
-                .reorder_child_after(&self.more, Some(&self.checklist));
-        }
-        self.more_popover
-            .set_position(if self.surface == Surface::Detached {
-                gtk::PositionType::Left
-            } else {
-                match edge {
-                    ScreenEdge::Right => gtk::PositionType::Left,
-                    ScreenEdge::Left => gtk::PositionType::Right,
-                    ScreenEdge::Top => gtk::PositionType::Bottom,
-                    ScreenEdge::Bottom => gtk::PositionType::Top,
-                }
-            });
-    }
-    // Nonmodal popovers let another footer control handle its first click.
+
+    // Return an open inline menu page to the default row on outside click.
     pub fn bind_dismissal(&self, host: &impl IsA<gtk::Widget>) {
         let click = gtk::GestureClick::new();
         click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = host.as_ref().downgrade();
-        let panels: Vec<_> = self.popovers().iter().map(|p| p.downgrade()).collect();
+        let pages = self.pages.downgrade();
         click.connect_pressed(move |_, _, x, y| {
-            let Some(host) = weak.upgrade() else {
+            let (Some(host), Some(pages)) = (weak.upgrade(), pages.upgrade()) else {
                 return;
             };
+            if !is_inline_menu(pages.visible_child_name().as_deref()) {
+                return;
+            }
             if let Some(target) = host.pick(x, y, gtk::PickFlags::DEFAULT) {
                 let mut at = Some(target);
                 while let Some(widget) = at {
-                    if widget.has_css_class("note-footer") || widget.is::<gtk::Popover>() {
+                    if widget.has_css_class("note-footer") {
                         return;
                     }
                     at = widget.parent();
                 }
             }
-            for panel in &panels {
-                if let Some(panel) = panel.upgrade() {
-                    panel.popdown();
-                }
-            }
+            pages.set_visible_child_name("settings");
         });
         host.as_ref().add_controller(click);
     }
+
     pub fn dismiss(&self) -> bool {
-        let opened = self.popovers().iter().any(|p| p.is_visible());
-        for popup in self.popovers() {
-            popup.popdown();
+        let opened = is_inline_menu(self.pages.visible_child_name().as_deref());
+        if opened {
+            self.pages.set_visible_child_name("settings");
         }
         opened
     }
+
     pub fn sync(&self, style: &NoteStyle, color: NoteColor, theme: Theme) {
         for (button, size) in &self.sizes {
             button.set_active(style.text_size == *size);
@@ -460,27 +680,74 @@ impl NoteControls {
             button.set_active(selected);
             button.set_label(if selected { "✓" } else { "" });
         }
-        for (button, paper) in &self.patterns {
-            button.set_active(style.paper.unwrap_or(Paper::Plain) == *paper);
+        if self.pages.visible_child_name().as_deref() != Some("color") {
+            self.color_expand.set_active(
+                self.secondary_colors
+                    .iter()
+                    .any(|button| button.is_active()),
+            );
         }
+        let paper = style.paper.unwrap_or(Paper::Plain);
+        if paper != self.current_paper.get() {
+            let from = self.pattern_strokes.get();
+            let to = paper_strokes(paper);
+            self.current_paper.set(paper);
+            if self.pages.visible_child_name().as_deref() == Some("more")
+                && self.pattern_area.is_mapped()
+                && animations_enabled()
+            {
+                let strokes = self.pattern_strokes.clone();
+                let area_draw = self.pattern_area.downgrade();
+                self.pattern_motion.jump(0.);
+                self.pattern_motion.animate(
+                    &self.pattern_area,
+                    1.,
+                    MORPH_MS,
+                    true,
+                    move |t| {
+                        let next = std::array::from_fn(|i| from[i].lerp(to[i], t));
+                        strokes.set(next);
+                        if let Some(area) = area_draw.upgrade() {
+                            area.queue_draw();
+                        }
+                    },
+                    || {},
+                );
+            } else {
+                self.pattern_motion.jump(1.);
+                self.pattern_strokes.set(to);
+                self.pattern_area.queue_draw();
+            }
+        }
+        self.pattern_cycle.set_tooltip_text(Some(&format!(
+            "Pattern: {} (click to cycle)",
+            paper_name(paper)
+        )));
         let font = style.font.unwrap_or(Font::Theme);
-        if let Some((reset, _)) = self.fonts.last() {
-            let name = match theme {
-                Theme::Minimal => "Inter",
-                Theme::Playful => "Kalam",
-                Theme::Notebook => "Kevin Sans",
-                Theme::Paper => "Virgil",
-            };
-            reset.set_tooltip_text(Some(&format!("Use theme font ({name})")));
-        }
-        for (button, value) in &self.fonts {
-            button.set_active(font == *value);
-        }
+        let (label, family, is_theme) = font_display(font, theme);
+        self.font_label
+            .set_text(if is_theme { "Theme" } else { label });
+        let mut description = gtk::pango::FontDescription::from_string(family);
+        description
+            .set_absolute_size(13. * crate::edge_surface::ui_scale() * gtk::pango::SCALE as f64);
+        let attributes = gtk::pango::AttrList::new();
+        attributes.insert(gtk::pango::AttrFontDesc::new(&description));
+        self.font_label.set_attributes(Some(&attributes));
+        let tooltip = if is_theme {
+            format!("Theme font ({label}). Click to cycle font.")
+        } else {
+            format!("{label}. Click to cycle font.")
+        };
+        self.font_cycle.set_tooltip_text(Some(&tooltip));
+        self.font_cycle
+            .update_property(&[gtk::accessible::Property::Label(&tooltip)]);
         appearance::set_color(&self.color_dot, color);
     }
+
     pub fn sync_checklist(&self, body: &gtk::TextView) {
         sync_checklist_button(&self.checklist, body);
     }
+
     pub fn bind_checklist(&self, body: &gtk::TextView) {
         use std::{cell::RefCell, rc::Rc};
         let previous = Rc::new(RefCell::new(
@@ -511,10 +778,22 @@ impl NoteControls {
         });
         self.sync_checklist(body);
     }
+
     pub fn set_editable(&self, editable: bool) {
+        if !editable
+            && matches!(
+                self.pages.visible_child_name().as_deref(),
+                Some("color" | "font")
+            )
+        {
+            self.pages.set_visible_child_name("settings");
+        }
         for widget in [
-            self.checklist.upcast_ref::<gtk::Widget>(),
+            self.color.upcast_ref::<gtk::Widget>(),
+            self.text.upcast_ref(),
+            self.checklist.upcast_ref(),
             self.pin.upcast_ref(),
+            self.pattern_cycle.upcast_ref(),
             self.delete.upcast_ref(),
         ] {
             widget.set_sensitive(editable);
@@ -522,12 +801,8 @@ impl NoteControls {
         if let Some(popout) = &self.popout {
             popout.set_sensitive(editable);
         }
-        for button in [&self.color, &self.text] {
-            button.set_sensitive(editable);
-        }
-        for (button, _) in &self.patterns {
-            button.set_sensitive(editable);
-        }
+        self.more
+            .set_sensitive(editable || self.surface == Surface::Preview);
         if let Some(button) = &self.archive {
             button.set_visible(editable);
         }
@@ -547,48 +822,104 @@ fn sync_checklist_button(button: &gtk::ToggleButton, body: &gtk::TextView) {
     button.set_active(line.starts_with("- [ ] ") || line.starts_with("- [x] "));
 }
 
-fn pattern_sample(paper: Paper) -> gtk::DrawingArea {
+fn pattern_sample(strokes: Rc<Cell<[Stroke; 6]>>) -> gtk::DrawingArea {
     let sample = gtk::DrawingArea::new();
-    sample.set_content_width(crate::edge_surface::scale_px(28));
-    sample.set_content_height(crate::edge_surface::scale_px(22));
+    sample.set_content_width(crate::edge_surface::scale_px(18));
+    sample.set_content_height(crate::edge_surface::scale_px(14));
     sample.set_halign(gtk::Align::Center);
     sample.set_valign(gtk::Align::Center);
     sample.set_draw_func(move |area, cr, width, height| {
         let ink = area.color();
-        cr.scale(f64::from(width) / 28., f64::from(height) / 22.);
+        let alpha_base = f64::from(ink.alpha());
+        cr.scale(f64::from(width) / 18., f64::from(height) / 14.);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        for stroke in strokes.get() {
+            if stroke.alpha <= 0.01 {
+                continue;
+            }
+            cr.set_source_rgba(
+                ink.red().into(),
+                ink.green().into(),
+                ink.blue().into(),
+                alpha_base * stroke.alpha,
+            );
+            cr.set_line_width(stroke.width);
+            cr.move_to(stroke.x1, stroke.y1);
+            cr.line_to(stroke.x2, stroke.y2);
+            let _ = cr.stroke();
+        }
+    });
+    sample
+}
+
+fn plus_morph_icon(angle: Rc<Cell<f64>>) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    let size = crate::edge_surface::scale_px(12);
+    area.set_content_width(size);
+    area.set_content_height(size);
+    area.set_halign(gtk::Align::Center);
+    area.set_valign(gtk::Align::Center);
+    area.set_draw_func(move |widget, cr, width, height| {
+        let ink = widget.color();
+        cr.scale(f64::from(width) / 12., f64::from(height) / 12.);
+        cr.translate(6., 6.);
+        cr.rotate(angle.get());
         cr.set_source_rgba(
             ink.red().into(),
             ink.green().into(),
             ink.blue().into(),
-            0.78,
+            f64::from(ink.alpha()) * 0.85,
         );
-        cr.set_line_width(1.);
-        match paper {
-            Paper::Plain => cr.rectangle(3.5, 3.5, 21., 15.),
-            Paper::Dots => {
-                for x in [5., 11., 17., 23.] {
-                    for y in [5., 11., 17.] {
-                        cr.new_sub_path();
-                        cr.arc(x, y, 1.15, 0., std::f64::consts::TAU);
-                    }
-                }
-                let _ = cr.fill();
-                return;
-            }
-            Paper::Grid | Paper::Ruled => {
-                for y in [5.5, 10.5, 15.5] {
-                    cr.move_to(3., y);
-                    cr.line_to(25., y);
-                }
-                if paper == Paper::Grid {
-                    for x in [6.5, 11.5, 16.5, 21.5] {
-                        cr.move_to(x, 3.);
-                        cr.line_to(x, 19.);
-                    }
-                }
-            }
-        }
+        cr.set_line_width(1.6);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.move_to(-3.5, 0.);
+        cr.line_to(3.5, 0.);
+        cr.move_to(0., -3.5);
+        cr.line_to(0., 3.5);
         let _ = cr.stroke();
     });
-    sample
+    area
+}
+
+fn cycle_cue_icon(angle: Rc<Cell<f64>>) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    let size = crate::edge_surface::scale_px(12);
+    area.set_content_width(size);
+    area.set_content_height(size);
+    area.set_halign(gtk::Align::Center);
+    area.set_valign(gtk::Align::Center);
+    area.add_css_class("cycle-icon");
+    area.set_draw_func(move |widget, cr, width, height| {
+        let ink = widget.color();
+        cr.scale(f64::from(width) / 12., f64::from(height) / 12.);
+        cr.translate(6., 6.);
+        cr.rotate(angle.get());
+        cr.set_source_rgba(
+            ink.red().into(),
+            ink.green().into(),
+            ink.blue().into(),
+            ink.alpha().into(),
+        );
+        cr.set_line_width(1.3);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        let r = 4.0;
+        let start = -0.35_f64;
+        let end = 2.30_f64;
+        for _ in 0..2 {
+            cr.new_path();
+            cr.arc(0., 0., r, start, end);
+            let _ = cr.stroke();
+            let (nx, ny) = (end.cos(), end.sin());
+            let (tx, ty) = (-ny, nx);
+            let (px, py) = (r * nx, r * ny);
+            cr.new_path();
+            cr.move_to(px - tx * 2.0 + nx * 1.35, py - ty * 2.0 + ny * 1.35);
+            cr.line_to(px, py);
+            cr.line_to(px - tx * 2.0 - nx * 1.35, py - ty * 2.0 - ny * 1.35);
+            let _ = cr.stroke();
+            cr.rotate(PI);
+        }
+    });
+    area
 }

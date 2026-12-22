@@ -367,6 +367,10 @@ impl Ui {
         self.edge.pointer_origin.set(origin);
         if self.separate.borrow().contains_key(&id) {
             self.close_edge_search();
+            self.edge.pointer_inside_edge.set(false);
+            self.edge.suppress_reveal_until_settled.set(true);
+            self.edge.cancel_timers();
+            self.dormant();
             self.show_separate(id);
             return;
         }
@@ -420,6 +424,9 @@ impl Ui {
         editor.body.grab_focus();
     }
     fn close_docked(self: &Rc<Self>) -> bool {
+        self.close_docked_inner(false)
+    }
+    fn close_docked_inner(self: &Rc<Self>, collapse: bool) -> bool {
         let editor = self.edge.docked.borrow().clone();
         if let Some(editor) = editor {
             if !editor.flush() {
@@ -435,9 +442,19 @@ impl Ui {
             self.transition_edge(EdgeEvent::CloseDocked);
             self.edge.pointer_origin.set(None);
             self.refresh_tabs();
-            self.reveal();
-            self.update_visibility();
-            self.schedule_idle_tabs_hide();
+            if collapse {
+                // Pop-out completes the edge interaction; skip reveal() so no
+                // transient pointer-enter aborts the collapse back to Dormant.
+                self.edge.pointer_inside_edge.set(false);
+                self.edge.suppress_reveal_until_settled.set(true);
+                self.edge.cancel_timers();
+                self.dormant();
+                self.update_visibility();
+            } else {
+                self.reveal();
+                self.update_visibility();
+                self.schedule_idle_tabs_hide();
+            }
         }
         true
     }
@@ -451,7 +468,7 @@ impl Ui {
         let Some(editor) = self.new_editor(id, true) else {
             return;
         };
-        if is_docked && !self.close_docked() {
+        if is_docked && !self.close_docked_inner(true) {
             return;
         }
         let s = edge_surface::scale_px;
@@ -582,12 +599,6 @@ impl Ui {
                 presentation,
             },
         );
-        if is_docked {
-            // Open away completes the edge interaction; no pointer-leave event
-            // is guaranteed after the docked editor and its popup disappear.
-            self.edge.cancel_timers();
-            self.dormant();
-        }
         self.show_separate(id);
         if window.is_visible() {
             editor.body.grab_focus();
@@ -2591,32 +2602,35 @@ mod edge_tests {
             let footer = editor.controls.root.compute_bounds(&editor.root).unwrap();
             assert!(body_before.intersection(&footer).is_none());
             crate::text_editing::capture_native(&format!("{name}-individual-resting"));
-            for (label, button) in [
-                ("color", &editor.controls.color),
-                ("text", &editor.controls.text),
-                ("more", &editor.controls.more),
+            for (label, page, button) in [
+                ("color", "color", &editor.controls.color),
+                ("text", "font", &editor.controls.text),
+                ("more", "more", &editor.controls.more),
             ] {
-                button.popup();
+                button.emit_clicked();
                 settle();
-                let popup = button.popover().unwrap();
-                assert!(popup.is_mapped());
-                assert!(!popup.has_arrow());
+                assert_eq!(
+                    editor.controls.pages.visible_child_name().as_deref(),
+                    Some(page)
+                );
                 if label == "color" {
                     let swatches = &editor.controls.colors;
                     assert_eq!(swatches.iter().filter(|(b, _)| b.is_visible()).count(), 8);
-                    let expand =
-                        find_widget(popup.upcast_ref(), &|w| w.has_css_class("palette-expand"))
-                            .unwrap()
-                            .downcast::<gtk::ToggleButton>()
-                            .unwrap();
+                    let expand = find_widget(editor.controls.root.upcast_ref(), &|w| {
+                        w.has_css_class("palette-expand")
+                    })
+                    .unwrap()
+                    .downcast::<gtk::ToggleButton>()
+                    .unwrap();
                     expand.set_active(true);
                     settle();
-                    assert_eq!(swatches.iter().filter(|(b, _)| b.is_mapped()).count(), 16);
+                    assert_eq!(swatches.iter().filter(|(b, _)| b.is_mapped()).count(), 8);
                     expand.set_active(false);
                     settle();
                 }
                 assert!(
-                    find_widget(popup.upcast_ref(), &|w| w.is::<gtk::MenuButton>()
+                    find_widget(editor.controls.root.upcast_ref(), &|w| w
+                        .is::<gtk::MenuButton>()
                         || w.is::<gtk::DropDown>())
                     .is_none()
                 );
@@ -2655,40 +2669,46 @@ mod edge_tests {
             assert!(crate::text_editing::spans(&buffer).is_empty());
             buffer.place_cursor(&buffer.end_iter());
             editor.selection.dismiss();
-            editor.controls.patterns[2].0.set_active(true);
+            editor.controls.pattern_cycle.emit_clicked();
+            editor.controls.pattern_cycle.emit_clicked();
             assert_eq!(
                 storage.load_note_style(id).unwrap().paper,
                 Some(config::Paper::Grid)
             );
-            editor.controls.patterns[0].0.set_active(true);
+            editor.controls.pattern_cycle.emit_clicked();
+            editor.controls.pattern_cycle.emit_clicked();
             editor.set_docked_size(editor::MIN_WIDTH, editor::MIN_HEIGHT);
             ui.place_edge();
             settle();
-            assert_eq!((editor.root.width(), editor.root.height()), (300, 280));
+            assert_eq!(
+                (editor.root.width(), editor.root.height()),
+                (editor::MIN_WIDTH, editor::MIN_HEIGHT)
+            );
             assert!(
                 editor.body.height() >= 64,
                 "minimum writing area is {}px",
                 editor.body.height()
             );
             let footer = editor.controls.root.compute_bounds(&editor.root).unwrap();
-            assert!(footer.width() <= 300. && footer.height() >= 44.);
+            assert_eq!(footer.width(), editor.controls.root.width_request() as f32);
+            assert_eq!(
+                footer.height(),
+                editor.controls.root.height_request() as f32
+            );
+            let note = editor.root.compute_bounds(&editor.root).unwrap();
+            let body = editor.body.compute_bounds(&editor.root).unwrap();
+            assert!(note.contains_rect(&footer));
+            assert!(body.intersection(&footer).is_none());
             crate::text_editing::capture_native(&format!("{name}-individual-minimum"));
-            editor.controls.more.popup();
+            editor.controls.more.emit_clicked();
             settle();
-            let first = editor.controls.patterns[0]
-                .0
-                .compute_bounds(&editor.controls.more_popover)
-                .unwrap();
-            for (button, _) in &editor.controls.patterns {
-                assert_eq!(
-                    button
-                        .compute_bounds(&editor.controls.more_popover)
-                        .unwrap()
-                        .y(),
-                    first.y()
-                );
-            }
-            editor.controls.dismiss();
+            assert_eq!(
+                editor.controls.pages.visible_child_name().as_deref(),
+                Some("more")
+            );
+            let more_bounds = editor.controls.root.compute_bounds(&editor.root).unwrap();
+            assert_eq!(more_bounds, footer);
+            assert!(editor.controls.dismiss());
             assert!(ui.close_docked());
             settle();
         }

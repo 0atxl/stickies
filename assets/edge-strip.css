@@ -1,216 +1,259 @@
 /* Edge chrome. Load after the app CSS.
- * Tabs and utilities stay 24px deep, with rounded free corners and a square
- * screen edge. Transparent 1px tab borders preserve the label allocation.
- * Tabs keep their resting appearance when focused or selected.
- * GtkWidget::set_overflow clips the utility cells to their capsule.
+ * Tabs use a 22px visible depth with rounded free corners and a flat screen edge.
+ * Utilities match the 22px depth (22px along the strip axis).
+ * GtkWidget::set_overflow clips utility cells to their capsule.
  * Motion is handled in Rust.
  */
 /* ---- shared ---- */
-.edge-window .tab-title { font-family: Inter, sans-serif; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; }
+.edge-window .tab-title { font-family: Inter, sans-serif; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; }
 .edge-window .edge-utilities { padding: 0; /* Clipped with GtkWidget::set_overflow(Hidden). */ }
-.edge-window .strip-control { background: transparent; border: none; border-radius: 0; padding: 0; min-width: 24px; min-height: 24px; box-shadow: none; }
-/* Hover/press feedback comes from motion; keep the fill clear. */
-.edge-window button.note-tab:hover, .edge-window button.note-tab:active { background-image: none; }
+.edge-window .strip-control { background: transparent; border: none; border-radius: 0; padding: 0; min-width: 22px; min-height: 22px; box-shadow: none; }
+.edge-window.edge-top .strip-control, .edge-window.edge-bottom .strip-control { min-width: 22px; min-height: 22px; }
+/* Hover/press feedback comes from motion; keep non-Playful-Clean fills clear. */
+.edge-window:not(.edge-playful) button.note-tab:hover,
+.edge-window:not(.edge-playful) button.note-tab:active,
+.edge-window.edge-playful-wavy button.note-tab:hover,
+.edge-window.edge-playful-wavy button.note-tab:active { background-image: none; }
 
 
 /* ======== paper ======== */
-.edge-window.edge-paper .strip-control { color: #2A2723; }
-.edge-window.edge-paper .edge-result-color { box-shadow: 0 0 0 1px rgba(42,39,35,.20); }
+.edge-window.edge-paper .strip-control { color: #302922; }
+.edge-window.edge-paper .edge-result-color { box-shadow: 0 0 0 1px rgba(48,41,34,.20); }
+.edge-window.edge-paper button.note-tab { background-color: #FAF4E4; background-image: none; color: #302922; }
+.edge-window.edge-paper button.note-tab.current-note { background-color: #FFF9EB; }
+.edge-window.edge-paper .edge-utilities { background-color: #FAF4E4; }
 /* paper / right */
 .edge-window.edge-paper.edge-right .edge-utilities {
-  border: none; border-radius: 12px 0 0 12px;
-  box-shadow: -2px 0 4px rgba(30,25,15,.18); }
+  border: 1px solid alpha(#302922, .16); border-right: none; border-radius: 10px 0 0 10px;
+  box-shadow: -2px 2px 6px rgba(24,18,10,.20); }
 .edge-window.edge-paper.edge-right button.note-tab {
-  border: 1px solid transparent; border-radius: 12px 0 0 12px;
-  box-shadow: -2px 0 4px rgba(30,25,15,.18); }
-.edge-window.edge-paper.edge-right .edge-utilities { background-color: #F6EFDB; }
-.edge-window.edge-paper.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#2A2723, .10); }
+  border: 1px solid alpha(#302922, .16); border-right: none; border-top: 2px solid var(--edge-accent);
+  border-radius: 10px 0 0 10px; box-shadow: -2px 2px 6px rgba(24,18,10,.22); }
+.edge-window.edge-paper.edge-right button.note-tab.current-note {
+  box-shadow: -2px 3px 8px rgba(24,18,10,.30); }
+.edge-window.edge-paper.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#302922, .10); }
 /* paper / left */
 .edge-window.edge-paper.edge-left .edge-utilities {
-  border: none; border-radius: 0 12px 12px 0;
-  box-shadow: 2px 0 4px rgba(30,25,15,.18); }
+  border: 1px solid alpha(#302922, .16); border-left: none; border-radius: 0 10px 10px 0;
+  box-shadow: 2px 2px 6px rgba(24,18,10,.20); }
 .edge-window.edge-paper.edge-left button.note-tab {
-  border: 1px solid transparent; border-radius: 0 12px 12px 0;
-  box-shadow: 2px 0 4px rgba(30,25,15,.18); }
-.edge-window.edge-paper.edge-left .edge-utilities { background-color: #F6EFDB; }
-.edge-window.edge-paper.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#2A2723, .10); }
+  border: 1px solid alpha(#302922, .16); border-left: none; border-top: 2px solid var(--edge-accent);
+  border-radius: 0 10px 10px 0; box-shadow: 2px 2px 6px rgba(24,18,10,.22); }
+.edge-window.edge-paper.edge-left button.note-tab.current-note {
+  box-shadow: 2px 3px 8px rgba(24,18,10,.30); }
+.edge-window.edge-paper.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#302922, .10); }
 /* paper / top */
 .edge-window.edge-paper.edge-top .edge-utilities {
-  border: none; border-radius: 0 0 12px 12px;
-  box-shadow: 0 2px 4px rgba(30,25,15,.18); }
+  border: 1px solid alpha(#302922, .16); border-top: none; border-radius: 0 0 10px 10px;
+  box-shadow: 0 2px 6px rgba(24,18,10,.20); }
 .edge-window.edge-paper.edge-top button.note-tab {
-  border: 1px solid transparent; border-radius: 0 0 12px 12px;
-  box-shadow: 0 2px 4px rgba(30,25,15,.18); }
-.edge-window.edge-paper.edge-top .edge-utilities { background-color: #F6EFDB; }
-.edge-window.edge-paper.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#2A2723, .10); }
+  border: 1px solid alpha(#302922, .16); border-top: none; border-left: 2px solid var(--edge-accent);
+  border-radius: 0 0 10px 10px; box-shadow: 0 2px 6px rgba(24,18,10,.22); }
+.edge-window.edge-paper.edge-top button.note-tab.current-note {
+  box-shadow: 0 3px 8px rgba(24,18,10,.30); }
+.edge-window.edge-paper.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#302922, .10); }
 /* paper / bottom */
 .edge-window.edge-paper.edge-bottom .edge-utilities {
-  border: none; border-radius: 12px 12px 0 0;
-  box-shadow: 0 -2px 4px rgba(30,25,15,.18); }
+  border: 1px solid alpha(#302922, .16); border-bottom: none; border-radius: 10px 10px 0 0;
+  box-shadow: 0 -2px 6px rgba(24,18,10,.20); }
 .edge-window.edge-paper.edge-bottom button.note-tab {
-  border: 1px solid transparent; border-radius: 12px 12px 0 0;
-  box-shadow: 0 -2px 4px rgba(30,25,15,.18); }
-.edge-window.edge-paper.edge-bottom .edge-utilities { background-color: #F6EFDB; }
-.edge-window.edge-paper.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#2A2723, .10); }
+  border: 1px solid alpha(#302922, .16); border-bottom: none; border-left: 2px solid var(--edge-accent);
+  border-radius: 10px 10px 0 0; box-shadow: 0 -2px 6px rgba(24,18,10,.22); }
+.edge-window.edge-paper.edge-bottom button.note-tab.current-note {
+  box-shadow: 0 -3px 8px rgba(24,18,10,.30); }
+.edge-window.edge-paper.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#302922, .10); }
 
-/* ======== playful ======== */
-.edge-window.edge-playful .strip-control { color: #2A2723; }
-.edge-window.edge-playful .edge-result-color { box-shadow: 0 0 0 1.5px #2A2723; }
-/* playful / right */
-.edge-window.edge-playful.edge-right .edge-utilities {
-  border: none; border-radius: 12px 0 0 12px;
-  box-shadow: -2px 0 4px rgba(42,39,35,.22); }
-.edge-window.edge-playful.edge-right button.note-tab {
-  border: 1px solid transparent; border-radius: 12px 0 0 12px;
-  box-shadow: -2px 0 4px rgba(42,39,35,.22); }
-.edge-window.edge-playful.edge-right .edge-utilities { background-color: #FFFFFF; }
-.edge-window.edge-playful.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#2A2723, .10); }
-/* playful / left */
-.edge-window.edge-playful.edge-left .edge-utilities {
-  border: none; border-radius: 0 12px 12px 0;
-  box-shadow: 2px 0 4px rgba(42,39,35,.22); }
-.edge-window.edge-playful.edge-left button.note-tab {
-  border: 1px solid transparent; border-radius: 0 12px 12px 0;
-  box-shadow: 2px 0 4px rgba(42,39,35,.22); }
-.edge-window.edge-playful.edge-left .edge-utilities { background-color: #FFFFFF; }
-.edge-window.edge-playful.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#2A2723, .10); }
-/* playful / top */
-.edge-window.edge-playful.edge-top .edge-utilities {
-  border: none; border-radius: 0 0 12px 12px;
-  box-shadow: 0 2px 4px rgba(42,39,35,.22); }
-.edge-window.edge-playful.edge-top button.note-tab {
-  border: 1px solid transparent; border-radius: 0 0 12px 12px;
-  box-shadow: 0 2px 4px rgba(42,39,35,.22); }
-.edge-window.edge-playful.edge-top .edge-utilities { background-color: #FFFFFF; }
-.edge-window.edge-playful.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#2A2723, .10); }
-/* playful / bottom */
-.edge-window.edge-playful.edge-bottom .edge-utilities {
-  border: none; border-radius: 12px 12px 0 0;
-  box-shadow: 0 -2px 4px rgba(42,39,35,.22); }
-.edge-window.edge-playful.edge-bottom button.note-tab {
-  border: 1px solid transparent; border-radius: 12px 12px 0 0;
-  box-shadow: 0 -2px 4px rgba(42,39,35,.22); }
-.edge-window.edge-playful.edge-bottom .edge-utilities { background-color: #FFFFFF; }
-.edge-window.edge-playful.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#2A2723, .10); }
+
+/* ======== playful (shared + clean) ======== */
+.edge-window.edge-playful .strip-control { color: #202923; }
+.edge-window.edge-playful .edge-result-color { box-shadow: 0 0 0 1.5px #202923; }
+.edge-window.edge-playful .edge-utilities { background-color: #FFFFFF; }
+/* playful clean / right */
+.edge-window.edge-playful:not(.edge-playful-wavy).edge-right .edge-utilities {
+  border: none; border-radius: 16px 0 0 16px;
+  box-shadow: inset 1px 1px 0 alpha(white, .70), -2px 2px 6px rgba(0,0,0,.22); }
+.edge-window.edge-playful:not(.edge-playful-wavy).edge-right button.note-tab {
+  border: none; border-radius: 16px 0 0 16px;
+  background-image: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 60%, rgba(0,0,0,.04));
+  box-shadow: inset 1px 1px 0 alpha(white, .48), inset 0 -1px 0 alpha(black, .06), -2px 2px 6px rgba(0,0,0,.24); }
+.edge-window.edge-playful.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#202923, .08); }
+/* playful clean / left */
+.edge-window.edge-playful:not(.edge-playful-wavy).edge-left .edge-utilities {
+  border: none; border-radius: 0 16px 16px 0;
+  box-shadow: inset -1px 1px 0 alpha(white, .70), 2px 2px 6px rgba(0,0,0,.22); }
+.edge-window.edge-playful:not(.edge-playful-wavy).edge-left button.note-tab {
+  border: none; border-radius: 0 16px 16px 0;
+  background-image: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 60%, rgba(0,0,0,.04));
+  box-shadow: inset -1px 1px 0 alpha(white, .48), inset 0 -1px 0 alpha(black, .06), 2px 2px 6px rgba(0,0,0,.24); }
+.edge-window.edge-playful.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#202923, .08); }
+/* playful clean / top */
+.edge-window.edge-playful:not(.edge-playful-wavy).edge-top .edge-utilities {
+  border: none; border-radius: 0 0 16px 16px;
+  box-shadow: inset 1px -1px 0 alpha(white, .70), 0 2px 6px rgba(0,0,0,.22); }
+.edge-window.edge-playful:not(.edge-playful-wavy).edge-top button.note-tab {
+  border: none; border-radius: 0 0 16px 16px;
+  background-image: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 60%, rgba(0,0,0,.04));
+  box-shadow: inset 1px -1px 0 alpha(white, .48), inset -1px 0 0 alpha(black, .06), 0 2px 6px rgba(0,0,0,.24); }
+.edge-window.edge-playful.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#202923, .08); }
+/* playful clean / bottom */
+.edge-window.edge-playful:not(.edge-playful-wavy).edge-bottom .edge-utilities {
+  border: none; border-radius: 16px 16px 0 0;
+  box-shadow: inset 1px 1px 0 alpha(white, .70), 0 -2px 6px rgba(0,0,0,.22); }
+.edge-window.edge-playful:not(.edge-playful-wavy).edge-bottom button.note-tab {
+  border: none; border-radius: 16px 16px 0 0;
+  background-image: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 60%, rgba(0,0,0,.04));
+  box-shadow: inset 1px 1px 0 alpha(white, .48), inset -1px 0 0 alpha(black, .06), 0 -2px 6px rgba(0,0,0,.24); }
+.edge-window.edge-playful.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#202923, .08); }
+
+/* ======== playful wavy ======== */
+/* playful wavy / right */
+.edge-window.edge-playful.edge-playful-wavy.edge-right .edge-utilities {
+  border: 1.5px solid #202923; border-right: none; border-radius: 12px 0 0 12px;
+  box-shadow: -2px 2px 0 alpha(#141815, .64); }
+.edge-window.edge-playful.edge-playful-wavy.edge-right button.note-tab {
+  border: 1.5px solid #202923; border-right: none; border-radius: 12px 0 0 12px;
+  background-image: none; box-shadow: -2px 2px 0 alpha(#141815, .64); }
+/* playful wavy / left */
+.edge-window.edge-playful.edge-playful-wavy.edge-left .edge-utilities {
+  border: 1.5px solid #202923; border-left: none; border-radius: 0 12px 12px 0;
+  box-shadow: 2px 2px 0 alpha(#141815, .64); }
+.edge-window.edge-playful.edge-playful-wavy.edge-left button.note-tab {
+  border: 1.5px solid #202923; border-left: none; border-radius: 0 12px 12px 0;
+  background-image: none; box-shadow: 2px 2px 0 alpha(#141815, .64); }
+/* playful wavy / top */
+.edge-window.edge-playful.edge-playful-wavy.edge-top .edge-utilities {
+  border: 1.5px solid #202923; border-top: none; border-radius: 0 0 12px 12px;
+  box-shadow: 0 2px 0 alpha(#141815, .64); }
+.edge-window.edge-playful.edge-playful-wavy.edge-top button.note-tab {
+  border: 1.5px solid #202923; border-top: none; border-radius: 0 0 12px 12px;
+  background-image: none; box-shadow: 0 2px 0 alpha(#141815, .64); }
+/* playful wavy / bottom */
+.edge-window.edge-playful.edge-playful-wavy.edge-bottom .edge-utilities {
+  border: 1.5px solid #202923; border-bottom: none; border-radius: 12px 12px 0 0;
+  box-shadow: 0 -2px 0 alpha(#141815, .64); }
+.edge-window.edge-playful.edge-playful-wavy.edge-bottom button.note-tab {
+  border: 1.5px solid #202923; border-bottom: none; border-radius: 12px 12px 0 0;
+  background-image: none; box-shadow: 0 -2px 0 alpha(#141815, .64); }
+
 
 /* ======== minimal ======== */
-.edge-window.edge-minimal .strip-control { color: #23262B; }
-.edge-window.edge-minimal .edge-result-color { box-shadow: 0 0 0 1px rgba(35,38,43,.18); }
-.edge-window.edge-minimal button.note-tab { background-color: #FFFFFF; color: #23262B; }
+.edge-window.edge-minimal .strip-control { color: #252C34; }
+.edge-window.edge-minimal .edge-result-color { box-shadow: 0 0 0 1px rgba(37,44,52,.18); }
+.edge-window.edge-minimal button.note-tab { background-color: #FFFFFF; background-image: none; color: #252C34; }
+.edge-window.edge-minimal .edge-utilities { background-color: #FFFFFF; }
 /* minimal / right */
 .edge-window.edge-minimal.edge-right .edge-utilities {
-  border: none; border-radius: 12px 0 0 12px;
-  box-shadow: -2px 0 4px rgba(16,24,40,.18); }
+  border: 1px solid #D9E0E8; border-right: none; border-radius: 10px 0 0 10px;
+  box-shadow: -2px 2px 6px rgba(16,24,40,.09); }
 .edge-window.edge-minimal.edge-right button.note-tab {
-  border: 1px solid transparent; border-left-color: var(--edge-accent); border-radius: 12px 0 0 12px;
-  box-shadow: inset 2px 0 0 var(--edge-accent), -2px 0 4px rgba(16,24,40,.18); }
-.edge-window.edge-minimal.edge-right .edge-utilities { background-color: #FFFFFF; }
-.edge-window.edge-minimal.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#23262B, .10); }
+  border: 1px solid #D9E0E8; border-right: none; border-left: 2px solid var(--edge-accent);
+  border-radius: 10px 0 0 10px; box-shadow: -2px 2px 6px rgba(16,24,40,.10); }
+.edge-window.edge-minimal.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#252C34, .08); }
 /* minimal / left */
 .edge-window.edge-minimal.edge-left .edge-utilities {
-  border: none; border-radius: 0 12px 12px 0;
-  box-shadow: 2px 0 4px rgba(16,24,40,.18); }
+  border: 1px solid #D9E0E8; border-left: none; border-radius: 0 10px 10px 0;
+  box-shadow: 2px 2px 6px rgba(16,24,40,.09); }
 .edge-window.edge-minimal.edge-left button.note-tab {
-  border: 1px solid transparent; border-right-color: var(--edge-accent); border-radius: 0 12px 12px 0;
-  box-shadow: inset -2px 0 0 var(--edge-accent), 2px 0 4px rgba(16,24,40,.18); }
-.edge-window.edge-minimal.edge-left .edge-utilities { background-color: #FFFFFF; }
-.edge-window.edge-minimal.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#23262B, .10); }
+  border: 1px solid #D9E0E8; border-left: none; border-right: 2px solid var(--edge-accent);
+  border-radius: 0 10px 10px 0; box-shadow: 2px 2px 6px rgba(16,24,40,.10); }
+.edge-window.edge-minimal.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#252C34, .08); }
 /* minimal / top */
 .edge-window.edge-minimal.edge-top .edge-utilities {
-  border: none; border-radius: 0 0 12px 12px;
-  box-shadow: 0 2px 4px rgba(16,24,40,.18); }
+  border: 1px solid #D9E0E8; border-top: none; border-radius: 0 0 10px 10px;
+  box-shadow: 0 2px 6px rgba(16,24,40,.09); }
 .edge-window.edge-minimal.edge-top button.note-tab {
-  border: 1px solid transparent; border-bottom-color: var(--edge-accent); border-radius: 0 0 12px 12px;
-  box-shadow: inset 0 -2px 0 var(--edge-accent), 0 2px 4px rgba(16,24,40,.18); }
-.edge-window.edge-minimal.edge-top .edge-utilities { background-color: #FFFFFF; }
-.edge-window.edge-minimal.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#23262B, .10); }
+  border: 1px solid #D9E0E8; border-top: none; border-bottom: 2px solid var(--edge-accent);
+  border-radius: 0 0 10px 10px; box-shadow: 0 2px 6px rgba(16,24,40,.10); }
+.edge-window.edge-minimal.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#252C34, .08); }
 /* minimal / bottom */
 .edge-window.edge-minimal.edge-bottom .edge-utilities {
-  border: none; border-radius: 12px 12px 0 0;
-  box-shadow: 0 -2px 4px rgba(16,24,40,.18); }
+  border: 1px solid #D9E0E8; border-bottom: none; border-radius: 10px 10px 0 0;
+  box-shadow: 0 -2px 6px rgba(16,24,40,.09); }
 .edge-window.edge-minimal.edge-bottom button.note-tab {
-  border: 1px solid transparent; border-top-color: var(--edge-accent); border-radius: 12px 12px 0 0;
-  box-shadow: inset 0 2px 0 var(--edge-accent), 0 -2px 4px rgba(16,24,40,.18); }
-.edge-window.edge-minimal.edge-bottom .edge-utilities { background-color: #FFFFFF; }
-.edge-window.edge-minimal.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#23262B, .10); }
+  border: 1px solid #D9E0E8; border-bottom: none; border-top: 2px solid var(--edge-accent);
+  border-radius: 10px 10px 0 0; box-shadow: 0 -2px 6px rgba(16,24,40,.10); }
+.edge-window.edge-minimal.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#252C34, .08); }
+
 
 /* ======== minimal-dark ======== */
-.edge-window.edge-minimal-dark .strip-control { color: #F0F0EE; }
+.edge-window.edge-minimal-dark .strip-control { color: #EDF0F4; }
 .edge-window.edge-minimal-dark .edge-result-color { box-shadow: 0 0 0 1px rgba(255,255,255,.22); }
-.edge-window.edge-minimal-dark button.note-tab { background-color: #22252C; color: #F0F0EE; }
+.edge-window.edge-minimal-dark button.note-tab { background-color: #262A33; background-image: none; color: #EDF0F4; }
+.edge-window.edge-minimal-dark button.note-tab.current-note { background-color: #2F3542; }
+.edge-window.edge-minimal-dark .edge-utilities { background-color: #262A33; }
 /* minimal-dark / right */
 .edge-window.edge-minimal-dark.edge-right .edge-utilities {
-  border: none; border-radius: 12px 0 0 12px;
-  box-shadow: -2px 0 4px rgba(0,0,0,.35); }
+  border: 1px solid #3D4350; border-right: none; border-radius: 10px 0 0 10px;
+  box-shadow: -2px 2px 8px rgba(0,0,0,.40); }
 .edge-window.edge-minimal-dark.edge-right button.note-tab {
-  border: 1px solid transparent; border-left-color: var(--edge-accent); border-radius: 12px 0 0 12px;
-  box-shadow: inset 2px 0 0 var(--edge-accent), -2px 0 4px rgba(0,0,0,.35); }
-.edge-window.edge-minimal-dark.edge-right .edge-utilities { background-color: #22252C; }
-.edge-window.edge-minimal-dark.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#F0F0EE, .10); }
+  border: 1px solid #3D4350; border-right: none; border-left: 2px solid var(--edge-accent);
+  border-radius: 10px 0 0 10px; box-shadow: -2px 2px 8px rgba(0,0,0,.42); }
+.edge-window.edge-minimal-dark.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#EDF0F4, .09); }
 /* minimal-dark / left */
 .edge-window.edge-minimal-dark.edge-left .edge-utilities {
-  border: none; border-radius: 0 12px 12px 0;
-  box-shadow: 2px 0 4px rgba(0,0,0,.35); }
+  border: 1px solid #3D4350; border-left: none; border-radius: 0 10px 10px 0;
+  box-shadow: 2px 2px 8px rgba(0,0,0,.40); }
 .edge-window.edge-minimal-dark.edge-left button.note-tab {
-  border: 1px solid transparent; border-right-color: var(--edge-accent); border-radius: 0 12px 12px 0;
-  box-shadow: inset -2px 0 0 var(--edge-accent), 2px 0 4px rgba(0,0,0,.35); }
-.edge-window.edge-minimal-dark.edge-left .edge-utilities { background-color: #22252C; }
-.edge-window.edge-minimal-dark.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#F0F0EE, .10); }
+  border: 1px solid #3D4350; border-left: none; border-right: 2px solid var(--edge-accent);
+  border-radius: 0 10px 10px 0; box-shadow: 2px 2px 8px rgba(0,0,0,.42); }
+.edge-window.edge-minimal-dark.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#EDF0F4, .09); }
 /* minimal-dark / top */
 .edge-window.edge-minimal-dark.edge-top .edge-utilities {
-  border: none; border-radius: 0 0 12px 12px;
-  box-shadow: 0 2px 4px rgba(0,0,0,.35); }
+  border: 1px solid #3D4350; border-top: none; border-radius: 0 0 10px 10px;
+  box-shadow: 0 2px 8px rgba(0,0,0,.40); }
 .edge-window.edge-minimal-dark.edge-top button.note-tab {
-  border: 1px solid transparent; border-bottom-color: var(--edge-accent); border-radius: 0 0 12px 12px;
-  box-shadow: inset 0 -2px 0 var(--edge-accent), 0 2px 4px rgba(0,0,0,.35); }
-.edge-window.edge-minimal-dark.edge-top .edge-utilities { background-color: #22252C; }
-.edge-window.edge-minimal-dark.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#F0F0EE, .10); }
+  border: 1px solid #3D4350; border-top: none; border-bottom: 2px solid var(--edge-accent);
+  border-radius: 0 0 10px 10px; box-shadow: 0 2px 8px rgba(0,0,0,.42); }
+.edge-window.edge-minimal-dark.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#EDF0F4, .09); }
 /* minimal-dark / bottom */
 .edge-window.edge-minimal-dark.edge-bottom .edge-utilities {
-  border: none; border-radius: 12px 12px 0 0;
-  box-shadow: 0 -2px 4px rgba(0,0,0,.35); }
+  border: 1px solid #3D4350; border-bottom: none; border-radius: 10px 10px 0 0;
+  box-shadow: 0 -2px 8px rgba(0,0,0,.40); }
 .edge-window.edge-minimal-dark.edge-bottom button.note-tab {
-  border: 1px solid transparent; border-top-color: var(--edge-accent); border-radius: 12px 12px 0 0;
-  box-shadow: inset 0 2px 0 var(--edge-accent), 0 -2px 4px rgba(0,0,0,.35); }
-.edge-window.edge-minimal-dark.edge-bottom .edge-utilities { background-color: #22252C; }
-.edge-window.edge-minimal-dark.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#F0F0EE, .10); }
+  border: 1px solid #3D4350; border-bottom: none; border-top: 2px solid var(--edge-accent);
+  border-radius: 10px 10px 0 0; box-shadow: 0 -2px 8px rgba(0,0,0,.42); }
+.edge-window.edge-minimal-dark.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#EDF0F4, .09); }
 
+
+/* ---- idle markers ---- */
 /* Rust keeps the hit area larger than the visible marker. */
 .edge-window .edge-marker {
   padding: 0; margin: 0; min-width: 0; min-height: 0;
   border: none; border-radius: 0; background: transparent; box-shadow: none;
 }
+.edge-window.edge-right .edge-marker.bar-marker { padding: 4px 3px 4px 5px; }
+.edge-window.edge-left .edge-marker.bar-marker { padding: 4px 5px 4px 3px; }
+.edge-window.edge-top .edge-marker.bar-marker { padding: 3px 4px 5px 4px; }
+.edge-window.edge-bottom .edge-marker.bar-marker { padding: 5px 4px 3px 4px; }
 .edge-window .edge-marker .marker-line {
-  background: #88847d; border-radius: 2px; border: none; box-shadow: 0 0 3px alpha(black, .3);
+  background: alpha(#ffffff, .86); border-radius: 999px; border: none;
+  box-shadow: 0 0 0 1px alpha(#14181f, .30), 0 1px 4px alpha(black, .22);
 }
-.edge-window.edge-minimal-dark .edge-marker .marker-line { background: #ccc8c0; }
-
-/* Keep the joined edge clear of the accent stripe. */
-.edge-window.edge-minimal button.note-tab.current-note,
-.edge-window.edge-minimal-dark button.note-tab.current-note {
-  border-color: transparent; box-shadow: none;
+.edge-window.edge-minimal-dark .edge-marker .marker-line {
+  background: alpha(#e8ecf2, .82);
+  box-shadow: 0 0 0 1px alpha(#0b0d12, .52), 0 1px 5px alpha(black, .35);
 }
-.edge-window.edge-minimal-dark button.note-tab.current-note { background-color: #272c32; }
 
 /* The deletion toast shares the strip surface and the edge utility chrome. */
-.edge-window .edge-delete-toast { background: #F6EFDB; color: #2A2723; font-family: Inter, sans-serif; font-size: 13px; border: 1px solid alpha(#2A2723, .16); border-radius: 12px; padding: 6px 10px; box-shadow: 0 2px 4px alpha(black, .18); }
-.edge-window.edge-playful .edge-delete-toast { background: #ffffff; }
-.edge-window.edge-minimal .edge-delete-toast { background: #ffffff; color: #23262B; }
-.edge-window.edge-minimal-dark .edge-delete-toast { background: #22252C; color: #F0F0EE; border-color: alpha(#F0F0EE, .16); box-shadow: 0 2px 4px alpha(black, .35); }
-.edge-window .edge-delete-toast button { background: transparent; color: inherit; border: none; box-shadow: none; padding: 4px 6px; min-height: 22px; border-radius: 5px; font-size: 13px; }
+.edge-window .edge-delete-toast { background: #FAF4E4; color: #302922; font-family: Inter, sans-serif; font-size: 12px; border: 1px solid alpha(#302922, .16); border-radius: 8px; padding: 4px 8px; box-shadow: 0 2px 6px alpha(black, .18); }
+.edge-window.edge-playful .edge-delete-toast { background: #FFFFFF; color: #202923; }
+.edge-window.edge-minimal .edge-delete-toast { background: #FFFFFF; color: #252C34; border-color: #D9E0E8; }
+.edge-window.edge-minimal-dark .edge-delete-toast { background: #262A33; color: #EDF0F4; border-color: #3D4350; box-shadow: 0 2px 8px alpha(black, .40); }
+.edge-window .edge-delete-toast button { background: transparent; color: inherit; border: none; box-shadow: none; padding: 4px 6px; min-height: 22px; border-radius: 5px; font-size: 12px; }
 
-.edge-window .edge-marker .marker-dot { min-width: 0; min-height: 0; border-radius: 50%; box-shadow: none; }
+.edge-window .edge-marker .marker-dot,
+.edge-window .edge-marker.dot-capsule .marker-dot,
+.edge-window .edge-marker.dot-capsule .marker-dot.edge-result-color {
+  min-width: 0; min-height: 0; border: none; border-radius: 50%; box-shadow: none;
+}
 .edge-window .edge-marker .marker-dot:not(.edge-result-color) { background: #88847d; }
 
 .edge-window .edge-marker.dot-capsule {
-  padding: 10px 7px; background: #fff; box-shadow: 0 2px 8px alpha(black, .10);
+  background: transparent; border: none; border-radius: 0; box-shadow: none;
 }
-.edge-window.edge-minimal-dark .edge-marker.dot-capsule { background: #272c32; }
-.edge-window.edge-notebook .edge-marker.dot-capsule,
-.edge-window.edge-paper .edge-marker.dot-capsule { background: #fbf8f1; }
-.edge-window.edge-right .edge-marker.dot-capsule { border-radius: 14px 0 0 14px; }
-.edge-window.edge-left .edge-marker.dot-capsule { border-radius: 0 14px 14px 0; }
-.edge-window.edge-top .edge-marker.dot-capsule { padding: 7px 10px; border-radius: 0 0 14px 14px; }
-.edge-window.edge-bottom .edge-marker.dot-capsule { padding: 7px 10px; border-radius: 14px 14px 0 0; }
-.edge-window .edge-marker.dot-capsule .marker-dot { box-shadow: inset 0 0 0 1px alpha(black, .08); }
+.edge-window.edge-right .edge-marker.dot-capsule,
+.edge-window.edge-left .edge-marker.dot-capsule { padding: 14px 5px; }
+.edge-window.edge-top .edge-marker.dot-capsule,
+.edge-window.edge-bottom .edge-marker.dot-capsule { padding: 5px 14px; }
+
 .edge-window .edge-utilities .strip-control:hover { background: alpha(currentColor, .07); }

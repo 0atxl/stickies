@@ -16,17 +16,17 @@ The edge implementation requires Wayland with `zwlr_layer_shell_v1` version 4 or
 
 ## Status
 
-This branch adds Windows capture exclusion for popped-out notes, Notebook styling and editing fixes since v0.10.3. The published binaries and verification record cover v0.10.3 only.
+Since v0.10.3, this branch has added Windows capture exclusion for popped-out notes, Notebook styling and inline editing controls. The [published binaries](#install-v0103) still use the v0.10.3 interface. The descriptions below cover the current source.
 
 All Notes and individual notes share live editing, per-note appearance, lists and undo history. Choose Paper, Playful, Minimal or Notebook. Selecting body text replaces the normal footer with Bold, Italic, Underline, Strike, Highlight and Circle.
 
 Notes save after 750 ms of quiet time. Failed saves retain the editor. Only docked notes time out, with Off/1/2/5-minute choices and an Always open override; All Notes pin controls ordering. Blank new drafts stay out of lists/search until their first successful nonblank save. Existing blank notes remain. New All Notes windows start on Active without a selected note. Archive/restore, soft deletion with Undo and plain Copy text remain available.
 
-Fresh installs use Playful with clean edges and Kalam handwriting. Hover over the colored dots to reveal up to four stacked tabs. Open a note to see it joined to its tab. The strip works on all four edges.
+Fresh installs use Playful with clean edges and Kalam handwriting. Hover over the bar on the right edge or click it to reveal up to four separate Classic tabs. Click a tab to open a note beside it. In Settings you can move the strip to any edge, choose overlapping Stacked tabs or switch the marker to a Tag with colored dots.
 
-Use Color for eight pastels and the three dots for the full palette. The font menu previews each family. The reset arrow follows the theme font. Check a task to cross it out with a pen stroke. Reduce motion makes the mark appear immediately.
+Color, Font and More open inside the toolbar. In Color, use `+` to switch to the other eight swatches. In Font, click the font name to cycle through typefaces. Choose **Theme** to follow the theme's font, or choose a named font to keep it when you switch themes. Press Escape to return to the main controls. Check a task to cross it out with a pen stroke. Reduce motion makes the mark appear immediately.
 
-The single strip retains its selected monitor while available. Both layer windows use that monitor's logical coordinates; removal selects the first valid remaining GDK monitor. With no outputs, the windows stay hidden until an output returns. The owner confirmed resolution placement and accepted fixed-size Search without no-match jitter. Temporary diagnostics have been removed. Multi-monitor behavior remains unverified. Existing layout minimums remain: a docked note needs 300 × 280 logical pixels plus its adjacent strip and gap. Smaller outputs can leave controls outside the visible area. Separate note placement remains compositor-owned.
+The strip stays on its selected monitor while available. If you disconnect that monitor, both layer windows move to the first available monitor. They stay hidden while no displays are available. Multi-monitor behavior still needs verification. Notes start at 280 × 310 logical pixels. A docked note needs at least 268 × 240 plus the adjacent strip and gap. Smaller outputs can leave controls outside the visible area. The compositor places separate notes.
 
 ## Remaining work
 
@@ -120,7 +120,7 @@ hide_in_dnd = true
 
 `hide_in_fullscreen` places the strip and transient search panel on the Top layer, below fullscreen windows. Set it to `false` to use Overlay. Docked notes use Overlay in either case. `hide_in_dnd` hides the strip and transient panel while Omarchy Do Not Disturb is active, preserving an open docked note. Set it to `false` to keep the strip visible. Restart Stickies after editing the file.
 
-The file also accepts `marker_style` (default `dots`, legacy `bar`), `visible_notes` (4 or 5) and `playful_edges` (`clean` or `wavy`). Existing explicit values still work. All previous `tab_layout` options now use Stacked. Stickies removes this obsolete key and `white_paper` on migration. Legacy global `font` and `paper` settings migrate to individual notes.
+Set `visible_notes` to 4 or 5 in the file. You can change three other preferences in Settings as well as in the file. These are `tab_layout` (`classic` by default or `stacked`), `marker_style` (`bar` by default or `dots` for Tag) and `playful_edges` (`clean` or `wavy`). Older `adjacent` and `overlapping` values still select Classic and Stacked respectively. Stickies removes `white_paper` on migration and moves legacy global `font` and `paper` settings to individual notes.
 
 ## Hyprland shortcuts and CLI actions
 
