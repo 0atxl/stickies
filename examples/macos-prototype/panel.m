@@ -1,7 +1,25 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <ServiceManagement/ServiceManagement.h>
+#include <stdbool.h>
 #include <gtk/gtk.h>
 #include <gdk/macos/gdkmacos.h>
+
+bool stickies_login_enabled(void) {
+    return SMAppService.mainAppService.status == SMAppServiceStatusEnabled;
+}
+
+// Never re-enable an item disabled in System Settings on a later launch.
+bool stickies_set_login(bool enabled) {
+    SMAppService *service = SMAppService.mainAppService;
+    if (service.status == (enabled ? SMAppServiceStatusEnabled : SMAppServiceStatusNotRegistered))
+        return true;
+    NSError *error = nil;
+    BOOL ok = enabled ? [service registerAndReturnError:&error]
+                      : [service unregisterAndReturnError:&error];
+    if (!ok) NSLog(@"Stickies could not update Login Items: %@", error);
+    return stickies_login_enabled() == enabled;
+}
 
 static NSWindow *nativeWindow(GtkWidget *note) {
     GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(note));
@@ -96,16 +114,31 @@ static NSSize minimumNote, maximumNote;
 static BOOL queueGridPress(NSEvent *event);
 static void saveFrame(GtkWidget *widget, gpointer data);
 
-static NSSize boundedNoteSize(NSSize size, NSScreen *screen, CGFloat right) {
+static const CGFloat tabPitch = 75, tabHeight = 72, depth = 22, stripWidth = 30;
+static NSRectEdge dockEdge = NSMaxXEdge;
+static CGFloat markerOffset = 0.5;
+
+static BOOL horizontalStrip(void) {
+    return dockEdge == NSMinYEdge || dockEdge == NSMaxYEdge;
+}
+
+static NSRect noteArea(NSScreen *screen, BOOL docked) {
     NSRect work = screen.visibleFrame;
-    CGFloat maxW = MIN(maximumNote.width, MIN(NSWidth(screen.frame) - 48, right - NSMinX(work)));
+    if (!docked) return work;
+    NSRect stripArea, available;
+    NSDivideRect(work, &stripArea, &available, stripWidth + 6, dockEdge);
+    return available;
+}
+
+static NSSize boundedNoteSize(NSSize size, NSScreen *screen, BOOL docked) {
+    NSRect work = noteArea(screen, docked);
+    CGFloat maxW = MIN(maximumNote.width, MIN(NSWidth(screen.frame) - 48, NSWidth(work)));
     CGFloat maxH = MIN(maximumNote.height, MIN(NSHeight(screen.frame) - 48, NSHeight(work)));
     return NSMakeSize(MAX(minimumNote.width, MIN(maxW, size.width)),
                       MAX(minimumNote.height, MIN(maxH, size.height)));
 }
 
-// Use screen coordinates throughout a drag. The window itself moves when
-// dragging the lower-left corner of the right-edge editor.
+// Use screen coordinates because the window itself can move during a resize.
 static void dragNote(GtkWidget *grip, GtkWidget *edge, NSRect start, NSPoint origin) {
     if (!gtk_widget_get_mapped(grip)) return;
     GtkWidget *note = GTK_WIDGET(gtk_widget_get_root(grip));
@@ -114,7 +147,7 @@ static void dragNote(GtkWidget *grip, GtkWidget *edge, NSRect start, NSPoint ori
     NSPoint point = NSEvent.mouseLocation;
     CGFloat dx = round(point.x - origin.x), dy = round(point.y - origin.y);
     NSScreen *screen = window.screen ?: NSScreen.mainScreen;
-    NSRect work = screen.visibleFrame;
+    NSRect work = noteArea(screen, note == edge);
     if (gtk_widget_has_css_class(grip, "note-drag-handle")) {
         // Keep the title grip reachable on the current display.
         CGFloat x = MIN(NSMaxX(work) - NSWidth(start) / 2 - 20,
@@ -123,12 +156,14 @@ static void dragNote(GtkWidget *grip, GtkWidget *edge, NSRect start, NSPoint ori
         [window setFrameOrigin:NSMakePoint(x, top - NSHeight(start))];
         return;
     }
-    NSSize size = NSMakeSize(NSWidth(start) + (note == edge ? -dx : dx), NSHeight(start) - dy);
-    size = boundedNoteSize(size, screen, note == edge ? NSMaxX(start) : NSMaxX(work));
+    BOOL leftGrip = note == edge && dockEdge == NSMaxXEdge;
+    BOOL topGrip = note == edge && dockEdge == NSMinYEdge;
+    NSSize size = NSMakeSize(NSWidth(start) + (leftGrip ? -dx : dx),
+                             NSHeight(start) + (topGrip ? dy : -dy));
+    size = boundedNoteSize(size, screen, note == edge);
     CGFloat width = size.width, height = size.height;
-    // Slide the frame only when growing it would strand the resize grip.
-    CGFloat x = note == edge ? NSMaxX(start) - width : MIN(NSMinX(start), NSMaxX(work) - width);
-    CGFloat y = MAX(NSMinY(work), NSMaxY(start) - height);
+    CGFloat x = leftGrip ? NSMaxX(work) - width : MIN(NSMinX(start), NSMaxX(work) - width);
+    CGFloat y = topGrip ? NSMinY(work) : MAX(NSMinY(work), NSMaxY(start) - height);
     NSRect frame = NSMakeRect(x, y, width, height);
     if (NSEqualRects(frame, window.frame)) return;
     gtk_window_set_default_size(GTK_WINDOW(note), (int)width, (int)height);
@@ -295,14 +330,19 @@ void stickies_prepare(int minWidth, int minHeight, int maxWidth, int maxHeight) 
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
-// Keep the window as small as the idle hit area until the strip is revealed.
-static const CGFloat tabPitch = 75, tabHeight = 72, depth = 22, stripWidth = 30;
+// Offset zero is left or top. The visible frame excludes the menu bar and Dock.
 static NSRect edgeFrame(BOOL expanded, NSUInteger count) {
     NSRect screen = NSScreen.screens.firstObject.visibleFrame;
-    NSSize size = expanded ? NSMakeSize(stripWidth, count * tabPitch + 3 * depth + 10)
-                           : NSMakeSize(11, 44);
-    return NSMakeRect(NSMaxX(screen) - size.width, floor(NSMidY(screen) - size.height / 2),
-                      size.width, size.height);
+    CGFloat length = expanded ? count * tabPitch + 3 * depth + 10 : 44;
+    CGFloat thickness = expanded ? stripWidth : 11;
+    CGFloat span = horizontalStrip() ? NSWidth(screen) : NSHeight(screen);
+    CGFloat start = 18 + floor(MAX(0, span - length - 36) * markerOffset);
+    if (horizontalStrip()) {
+        CGFloat y = dockEdge == NSMinYEdge ? NSMinY(screen) : NSMaxY(screen) - thickness;
+        return NSMakeRect(NSMinX(screen) + start, y, length, thickness);
+    }
+    CGFloat x = dockEdge == NSMinXEdge ? NSMinX(screen) : NSMaxX(screen) - thickness;
+    return NSMakeRect(x, NSMaxY(screen) - start - length, thickness, length);
 }
 
 @interface StickiesStrip : NSView
@@ -382,14 +422,25 @@ static gboolean runCommand(gpointer data) {
     self.needsDisplay = YES;
 }
 
+// The strip view is flipped. Its local y grows down, unlike screen coordinates.
+- (NSRect)rectAt:(CGFloat)along length:(CGFloat)length thickness:(CGFloat)size {
+    if (horizontalStrip()) {
+        CGFloat y = dockEdge == NSMinYEdge ? NSHeight(self.bounds) - size : 0;
+        return NSMakeRect(along, y, length, size);
+    }
+    CGFloat x = dockEdge == NSMinXEdge ? 0 : NSWidth(self.bounds) - size;
+    return NSMakeRect(x, along, size, length);
+}
+
 - (NSInteger)itemAt:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    CGFloat y = point.y - 4;
+    CGFloat along = (horizontalStrip() ? point.x : point.y) - 4;
     CGFloat tools = self.tabs.count * tabPitch;
-    if (y < 0 || y >= tools + 3 * depth || point.x < 2) return -1;
-    if (y >= tools) return self.tabs.count + (NSInteger)((y - tools) / depth);
-    NSInteger index = (NSInteger)(y / tabPitch);
-    return y - index * tabPitch < tabHeight ? index : -1;
+    NSRect hit = [self rectAt:4 length:tools + 3 * depth thickness:stripWidth - 2];
+    if (!NSPointInRect(point, hit) || along < 0 || along >= tools + 3 * depth) return -1;
+    if (along >= tools) return self.tabs.count + (NSInteger)((along - tools) / depth);
+    NSInteger index = (NSInteger)(along / tabPitch);
+    return along - index * tabPitch < tabHeight ? index : -1;
 }
 
 - (void)mouseEntered:(NSEvent *)event {
@@ -434,7 +485,13 @@ static gboolean runCommand(gpointer data) {
 
 - (void)drawTicket:(NSRect)rect color:(NSColor *)color ink:(NSColor *)ink {
     // Extend past the screen to keep the two attached corners square.
-    rect.size.width += 16;
+    if (horizontalStrip()) {
+        if (dockEdge == NSMaxYEdge) rect.origin.y -= 16;
+        rect.size.height += 16;
+    } else {
+        if (dockEdge == NSMinXEdge) rect.origin.x -= 16;
+        rect.size.width += 16;
+    }
     BOOL wavy = [self.model[@"wavy"] boolValue];
     CGFloat radius = wavy ? 12 : 16;
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius];
@@ -457,8 +514,9 @@ static gboolean runCommand(gpointer data) {
 - (void)drawRect:(NSRect)dirtyRect {
     NSColor *ink = [NSColor colorWithSRGBRed:0.125 green:0.161 blue:0.137 alpha:1];
     if (!self.expanded) {
-        NSBezierPath *bar = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(5, 4, 3, 36)
-                                                           xRadius:1.5 yRadius:1.5];
+        NSRect rect = [self rectAt:4 length:36 thickness:9];
+        rect = horizontalStrip() ? NSInsetRect(rect, 0, 3) : NSInsetRect(rect, 3, 0);
+        NSBezierPath *bar = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:1.5 yRadius:1.5];
         [[NSColor colorWithWhite:1 alpha:0.86] setFill];
         [bar fill];
         [[ink colorWithAlphaComponent:0.30] setStroke];
@@ -470,42 +528,43 @@ static gboolean runCommand(gpointer data) {
     style.lineBreakMode = NSLineBreakByTruncatingTail;
     NSFont *font = [NSFont fontWithName:@"Inter-SemiBold" size:10] ?:
                    [NSFont systemFontOfSize:10 weight:NSFontWeightSemibold];
-    CGFloat y = 4;
+    CGFloat along = 4;
     NSInteger index = 0;
     for (NSDictionary *tab in self.tabs) {
         BOOL selected = self.editing && [tab[@"id"] isEqual:self.model[@"current"]];
         CGFloat width = depth + (selected || index == self.hovered ? 4 : 0);
-        CGFloat x = stripWidth - width;
+        NSRect ticket = [self rectAt:along length:tabHeight thickness:width];
         NSArray<NSNumber *> *rgb = tab[@"color"];
         NSColor *fill = [NSColor colorWithSRGBRed:rgb[0].doubleValue green:rgb[1].doubleValue
                                              blue:rgb[2].doubleValue alpha:1];
-        [self drawTicket:NSMakeRect(x, y, width, tabHeight) color:fill ink:ink];
+        [self drawTicket:ticket color:fill ink:ink];
         [NSGraphicsContext saveGraphicsState];
         NSAffineTransform *turn = [NSAffineTransform transform];
-        [turn translateXBy:x + width / 2 + 6.5 yBy:y + 6];
-        [turn rotateByDegrees:90];
+        [turn translateXBy:NSMidX(ticket) yBy:NSMidY(ticket)];
+        if (!horizontalStrip()) [turn rotateByDegrees:dockEdge == NSMinXEdge ? -90 : 90];
         [turn concat];
-        [tab[@"title"] drawInRect:NSMakeRect(0, 0, tabHeight - 12, 13)
+        [tab[@"title"] drawInRect:NSMakeRect(6 - tabHeight / 2, -6.5, tabHeight - 12, 13)
                   withAttributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:ink,
                                    NSKernAttributeName:@0.4, NSParagraphStyleAttributeName:style}];
         [NSGraphicsContext restoreGraphicsState];
-        y += tabPitch;
+        along += tabPitch;
         index++;
     }
-    CGFloat x = stripWidth - depth;
-    [self drawTicket:NSMakeRect(x, y, depth, 3 * depth) color:NSColor.whiteColor ink:ink];
+    NSRect tools = [self rectAt:along length:3 * depth thickness:depth];
+    [self drawTicket:tools color:NSColor.whiteColor ink:ink];
     for (NSString *name in @[@"plus", @"magnifyingglass", @"square.grid.2x2"]) {
+        NSRect button = [self rectAt:along length:depth thickness:depth];
         if (self.hovered == index) {
             [[ink colorWithAlphaComponent:0.09] setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 2, y + 2, 18, 18)
+            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(button, 2, 2)
                                              xRadius:7 yRadius:7] fill];
         }
         NSImage *icon = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
         NSImageSymbolConfiguration *tint = [NSImageSymbolConfiguration configurationWithHierarchicalColor:ink];
         icon = [icon imageWithSymbolConfiguration:tint];
-        [icon drawInRect:NSMakeRect(x + 5, y + 5, 13, 13) fromRect:NSZeroRect
+        [icon drawInRect:NSInsetRect(button, 4.5, 4.5) fromRect:NSZeroRect
                operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-        y += depth;
+        along += depth;
         index++;
     }
 }
@@ -531,10 +590,22 @@ void stickies_focus_window(GtkWindow *window) {
     [nativeWindow(GTK_WIDGET(window)) makeKeyAndOrderFront:nil];
 }
 
+static gboolean positionWindow(GtkWidget *widget, GdkFrameClock *clock, gpointer data);
+
 void stickies_set_tabs(const uint8_t *bytes, size_t length) {
     NSData *data = [NSData dataWithBytes:bytes length:length];
-    strip.model = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSDictionary *model = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSString *edge = model[@"edge"];
+    BOOL moved = ![strip.model[@"edge"] isEqual:edge] ||
+                 ![strip.model[@"offset"] isEqual:model[@"offset"]];
+    strip.model = model;
+    dockEdge = [edge isEqual:@"left"] ? NSMinXEdge : [edge isEqual:@"top"] ? NSMaxYEdge :
+               [edge isEqual:@"bottom"] ? NSMinYEdge : NSMaxXEdge;
+    markerOffset = [model[@"offset"] doubleValue];
     [strip reveal:strip.expanded];
+    if (!panel.isVisible) [panel orderFrontRegardless];
+    if (moved && strip.editing)
+        positionWindow(((StickiesApplication *)NSApp).note, NULL, NULL);
 }
 
 // Only the shared paper renderer should draw a border and drop shadow.
@@ -560,7 +631,10 @@ static void saveFrame(GtkWidget *widget, gpointer data) {
     if (!key) return;
     NSWindow *window = nativeWindow(widget);
     if (!window || NSIsEmptyRect(window.frame) || [window isMiniaturized]) return;
-    [NSUserDefaults.standardUserDefaults setObject:NSStringFromRect(window.frame) forKey:key];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setObject:NSStringFromRect(window.frame) forKey:key];
+    if (widget == app.note && strip.model)
+        [defaults setObject:@[strip.model[@"edge"], @(markerOffset)] forKey:@"DockedPlacement"];
 }
 
 static NSRect savedFrame(GtkWidget *widget) {
@@ -593,8 +667,7 @@ static void watchFrame(GtkWindow *window, char *key) {
     NSRect work = screen.visibleFrame;
     NSSize size = frame.size;
     if (gtk_widget_has_css_class(widget, "note-window")) {
-        CGFloat right = NSMaxX(work) - (docked ? stripWidth + 6 : 0);
-        size = boundedNoteSize(size, screen, right);
+        size = boundedNoteSize(size, screen, docked);
     } else {
         int minWidth, minHeight;
         gtk_widget_get_size_request(widget, &minWidth, &minHeight);
@@ -612,12 +685,27 @@ static gboolean positionWindow(GtkWidget *widget, GdkFrameClock *clock, gpointer
     GtkWidget *edge = ((StickiesApplication *)NSApp).note;
     NSRect saved = savedFrame(widget);
     if (!note && NSIsEmptyRect(saved)) return G_SOURCE_REMOVE;
-    NSRect work = screenForFrame(saved, widget == edge).visibleFrame;
+    NSScreen *screen = screenForFrame(saved, widget == edge);
+    NSRect work = noteArea(screen, widget == edge);
     NSPoint origin = saved.origin;
     CGFloat width = NSWidth(window.frame), height = NSHeight(window.frame);
     if (widget == edge) {
-        origin.x = NSMaxX(work) - stripWidth - 6 - width;
-        if (NSIsEmptyRect(saved)) origin.y = floor(NSMidY(work) - height / 2);
+        // Preserve the last resize along this edge. A new preset takes precedence.
+        NSArray *placement = [NSUserDefaults.standardUserDefaults arrayForKey:@"DockedPlacement"];
+        if (!placement) placement = @[@"right", @0.5];
+        NSSize size = boundedNoteSize(window.frame.size, screen, YES);
+        width = size.width;
+        height = size.height;
+        if (NSIsEmptyRect(saved) || ![placement isEqual:@[strip.model[@"edge"], @(markerOffset)]]) {
+            origin.x = NSMinX(work) + floor((NSWidth(work) - width) * markerOffset);
+            origin.y = NSMaxY(work) - height - floor((NSHeight(work) - height) * markerOffset);
+        }
+        if (horizontalStrip())
+            origin.y = dockEdge == NSMinYEdge ? NSMinY(work) : NSMaxY(work) - height;
+        else
+            origin.x = dockEdge == NSMinXEdge ? NSMinX(work) : NSMaxX(work) - width;
+        if (!NSEqualSizes(size, window.frame.size))
+            gtk_window_set_default_size(GTK_WINDOW(widget), (int)width, (int)height);
     } else if (NSIsEmptyRect(saved)) {
         GtkApplication *app = gtk_window_get_application(GTK_WINDOW(widget));
         int others = 0;
@@ -630,7 +718,10 @@ static gboolean positionWindow(GtkWidget *widget, GdkFrameClock *clock, gpointer
     }
     origin.x = MAX(NSMinX(work), MIN(origin.x, NSMaxX(work) - width));
     origin.y = MIN(NSMaxY(work) - height, MAX(origin.y, NSMinY(work)));
-    [window setFrameOrigin:origin];
+    if (widget == edge)
+        [window setFrame:NSMakeRect(origin.x, origin.y, width, height) display:NO];
+    else
+        [window setFrameOrigin:origin];
     return G_SOURCE_REMOVE;
 }
 
@@ -745,7 +836,6 @@ void stickies_set_note(GtkWindow *note) {
                 NSTrackingActiveAlways | NSTrackingInVisibleRect
         owner:strip userInfo:nil]];
     panel.contentView = strip;
-    [panel orderFrontRegardless];
     [app installMenu];
 
     GtkWidget *editor = GTK_WIDGET(note);

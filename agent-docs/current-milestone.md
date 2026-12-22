@@ -4,6 +4,14 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Mac login item and strip placement, December 22
+
+The Mac prototype uses the system login item for the app bundle and reads its status when Settings opens. The switch defaults to off. The Edge and Position controls place the strip on any of the four sides of the visible screen, with three presets per side. An open docked note follows the strip. Resizing keeps the attached side fixed. Detached windows retain their own frames.
+
+[CI passed for the menu bar and shortcut](https://github.com/0atxl/stickies/actions/runs/50876975797) at `786fba7`. The Grok Apple Silicon VM built the subsequent local changes on that commit and verified the app signature. On all four edges, hovering revealed the strip and one click opened Today inward with a six-point gap. Resizing the bottom note from 330 × 340 to 370 × 370 points kept its lower edge at y = 693. Bottom Center survived one relaunch.
+
+The bottom grid opened All Notes and the gear opened Settings. Turning on Launch at login produced a macOS “Login Item Added” notification. The switch stayed on after reopening Settings. The pass ended with the switch off and the strip back at Right Center. The owner then confirmed that Bottom Left worked on the VM. Opening Settings from the menu bar after relaunch and startup after a fresh sign-in remain unverified.
+
 ## Mac menu bar and global shortcut, December 21
 
 The [Mac prototype](../examples/macos-prototype/README.md) adds a menu bar icon for New Note, All Notes, Settings and Quit Stickies. Option-Command-N starts a draft while another app is active. The menu reports if macOS refuses the shortcut. Settings opens the existing All Notes drawer, and Quit uses the same save checks as Command-Q. The Grok Mac built and signed the app. The owner tried it on the VM and reported no obvious problems. Network lag made responsiveness difficult to judge.

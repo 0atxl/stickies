@@ -1,12 +1,16 @@
 # Stickies Edge Prototype
 
-This Apple Silicon prototype uses the shared compact editor and All Notes window. Hover at the right edge to reveal up to five recent notes, with pinned notes first. Click a tab to open or switch notes. The plus button and Command-N start a draft. Type a title or body to keep it. The magnifying glass focuses search in All Notes. The grid opens All Notes, where you can also manage archived notes or change settings.
+This Apple Silicon prototype uses the shared compact editor and All Notes window. Hover over the marker on the right edge by default to reveal up to five recent notes, with pinned notes first. Click a tab to open or switch notes. The plus button and Command-N start a draft. Type a title or body to keep it. The magnifying glass focuses search in All Notes. The grid opens All Notes, where you can also manage archived notes or change settings.
 
 Click the note icon in the Mac menu bar for New Note, All Notes, Settings or Quit Stickies. Press **Option-Command-N** while another app is active to start a draft with the title focused. If macOS refuses the shortcut, the menu shows "⌥⌘N unavailable" and New Note still works by click. Command-N remains local to the note editor.
 
 Choose **More → Pop out** in a docked note or **Pop out** in All Notes to open a separate window. Click that note’s tab to bring the same window forward. Drag the grip above the title to move it. Closing the window leaves the note in All Notes. Its tab opens it at the edge again.
 
-Drag the lower-left grip to resize a docked note. Its right edge stays next to the strip. Detached notes resize from the lower right. New windows start at 280 × 310 points. The size limits are 268 × 240 and 640 × 720, subject to available screen space. The docked editor remembers its size and vertical position beside the strip. Each detached note and All Notes remember their own size and position. macOS stores these frames in the prototype’s preferences. Launch shows the strip and menu bar icon without opening a note. Open a window to restore its frame within the available screen area.
+In Settings, choose Left, Right, Top or Bottom under Edge. Position moves the strip to the start, center or end of that edge. The marker and docked editor follow the selection and stay clear of the menu bar and Dock. Changing the edge leaves detached windows in place.
+
+**Launch at login** starts off. Turn it on in Settings to register the current app bundle with macOS. Keep the app in a stable location. If macOS requests approval, check System Settings → General → Login Items & Extensions. Reopen the drawer to see the current system status. The prototype never enables itself at startup.
+
+Drag the lower-left grip when docked on the right, the upper-right grip on the bottom, or the lower-right grip on the left or top. The side next to the strip stays anchored. Detached notes resize from the lower right. New windows start at 280 × 310 points. The size limits are 268 × 240 and 640 × 720, subject to available screen space. The docked editor remembers its size and position along the selected edge. Each detached note and All Notes remember their own size and position. macOS stores these frames in the prototype’s preferences. Launch shows the strip and menu bar icon without opening a note. Open a window to restore its frame within the available screen area.
 
 The first launch creates Scratch. The editor autosaves to `~/Library/Application Support/Stickies Prototype/notes.db`. Settings live beside it in `config.toml`. Only one instance can use this database at a time. Closing All Notes returns keyboard focus to an open edge editor. Escape dismisses an inline menu or selection first. With neither open, Escape or the close button hides the docked editor or closes the detached window. Command-Q quits. Switching notes, closing and quitting flush pending edits and stop if saving fails.
 
@@ -48,7 +52,8 @@ For a local build, install Xcode Command Line Tools, Rust stable via rustup, and
 7. Resize the docked editor and check that its right edge stays fixed. Pop it out, move it and drag its lower-right grip to grow and shrink it. Check that the toolbar fits at the minimum size.
 8. Edit the detached note and pop out a second one from All Notes. Click the first note’s tab. Check that it brings the same window forward, then close it and reopen it from the strip. The edit should remain and the other window should stay open.
 9. With a detached note open and the edge editor hidden, click the grid once. Check that one All Notes window appears. Move and resize it. Quit with Command-Q, relaunch, then open the docked editor, the same detached note and All Notes. Compare their positions and sizes with the frames saved before quitting.
-
 10. With TextEdit active, press Option-Command-N and type immediately. Check that one draft opens and receives the title. Press Escape, then type in TextEdit without clicking. Try New Note from the menu. Choose Settings twice and check that the drawer stays open. Choose All Notes to return to the list. Quit Stickies from the menu and check that the icon disappears.
+11. Check all four edges and a noncentral position. Hover, click a tab and check the editor opens inward. Resize a bottom-docked note and check the lower edge stays fixed. Relaunch and check the last edge and position.
+12. Toggle Launch at login and check the registration in macOS. Restore the original setting. A fresh sign-in is a separate check.
 
-The native strip uses the right edge of one screen and the Classic layout. Search opens in All Notes. Login integration and other strip layouts remain outside this prototype.
+The native strip uses one screen, Classic tabs and the bar marker. Search opens in All Notes. Dragging the marker to a custom position is not available on Mac.

@@ -19,6 +19,15 @@ pub struct Panel {
 }
 impl Panel {
     pub fn refresh(&self) {
+        // Login Items can change outside the app while the drawer is closed.
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                fn stickies_login_enabled() -> bool;
+            }
+            self.position.current.borrow_mut().launch_at_login =
+                unsafe { stickies_login_enabled() };
+        }
         self.appearance.sync();
         self.position.sync();
         for sync in &self.extras {
@@ -144,12 +153,16 @@ impl PositionControls {
         let move_button = gtk::Button::with_label("Reposition");
         move_button.set_halign(gtk::Align::Start);
         move_button.add_css_class("reposition-button");
-        position.append(&move_button);
+        if !cfg!(target_os = "macos") {
+            position.append(&move_button);
+        }
         section(&root, "Position", &position);
         let layouts = choices(&["Classic", "Stacked"], 0);
-        section(&root, "Tabs", &layouts.0);
         let markers = choices(&["Bar", "Tag"], 0);
-        section(&root, "Marker", &markers.0);
+        if !cfg!(target_os = "macos") {
+            section(&root, "Tabs", &layouts.0);
+            section(&root, "Marker", &markers.0);
+        }
         let error = gtk::Label::new(None);
         error.set_wrap(true);
         error.set_max_width_chars(28);
@@ -427,10 +440,8 @@ pub fn build(
             }
         });
     }
-    if !cfg!(target_os = "macos") {
-        root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        root.append(&position.root);
-    }
+    root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    root.append(&position.root);
     root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let selected = [0, 60, 120, 300]
         .iter()
@@ -472,7 +483,6 @@ pub fn build(
             (|c: &Config| c.edge_hover_enabled) as fn(&Config) -> bool,
             (|c: &mut Config, v| c.edge_hover_enabled = v) as fn(&mut Config, bool),
         ),
-        #[cfg(not(target_os = "macos"))]
         (
             "Launch at login",
             |c: &Config| c.launch_at_login,

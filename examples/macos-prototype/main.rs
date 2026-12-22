@@ -49,11 +49,13 @@ use std::{
 #[cfg(target_os = "macos")]
 #[link(name = "Cocoa", kind = "framework")]
 #[link(name = "Carbon", kind = "framework")]
+#[link(name = "ServiceManagement", kind = "framework")]
 #[link(name = "objc")]
 unsafe extern "C" {
     fn stickies_prepare(min_width: i32, min_height: i32, max_width: i32, max_height: i32);
     fn stickies_watch_detached(window: *mut gtk::ffi::GtkWindow, id: u64);
     fn stickies_focus_window(window: *mut gtk::ffi::GtkWindow);
+    fn stickies_set_login(enabled: bool) -> bool;
     fn stickies_set_tabs(data: *const u8, length: usize);
     fn stickies_watch_manager(window: *mut gtk::ffi::GtkWindow);
     fn stickies_set_note(window: *mut gtk::ffi::GtkWindow);
@@ -342,6 +344,8 @@ impl Notebook {
         let strip = serde_json::json!({
             "tabs": tabs,
             "current": self.current.borrow().as_ref().map_or(0, |e| e.id().value()),
+            "edge": config.edge,
+            "offset": config.marker_offset,
             "hover": config.edge_hover_enabled,
             "motion": !config.reduced_motion,
             "wavy": config.theme == config::Theme::Playful && !config.clean_playful(),
@@ -448,6 +452,21 @@ impl Notebook {
         true
     }
 
+    fn set_docked_grip(&self, editor: &editor::Editor) {
+        use config::ScreenEdge;
+        use gtk::gdk::SurfaceEdge;
+        let edge = self.config.borrow().edge;
+        // Keep the upper-right grip clear of the close button.
+        editor
+            .close
+            .set_margin_end(if edge == ScreenEdge::Bottom { 10 } else { 0 });
+        editor.set_resize_edge(match edge {
+            ScreenEdge::Right => SurfaceEdge::SouthWest,
+            ScreenEdge::Bottom => SurfaceEdge::NorthEast,
+            ScreenEdge::Left | ScreenEdge::Top => SurfaceEdge::SouthEast,
+        });
+    }
+
     fn attach(self: &Rc<Self>, id: NoteId) -> bool {
         let Some(session) = self.session(id) else {
             return false;
@@ -463,7 +482,7 @@ impl Notebook {
                 window.close();
             }
         });
-        editor.set_resize_edge(gtk::gdk::SurfaceEdge::SouthWest);
+        self.set_docked_grip(&editor);
         if let Some(popout) = &editor.separate {
             let weak = Rc::downgrade(self);
             popout.connect_clicked(move |_| {
@@ -606,9 +625,23 @@ impl Notebook {
                         config
                             .save(&book.config_path)
                             .map_err(|err| err.to_string())?;
+                        #[cfg(target_os = "macos")]
+                        if config.launch_at_login != book.config.borrow().launch_at_login
+                            && !unsafe { stickies_set_login(config.launch_at_login) }
+                        {
+                            book.config
+                                .borrow()
+                                .save(&book.config_path)
+                                .map_err(|err| err.to_string())?;
+                            return Err(
+                                "Could not change Launch at login. Check Stickies in System Settings → General → Login Items & Extensions."
+                                    .into(),
+                            );
+                        }
                         appearance::apply(&book.provider, &config);
                         book.config.replace(config);
                         if let Some(editor) = book.current.borrow().as_ref() {
+                            book.set_docked_grip(editor);
                             editor.refresh_appearance();
                             editor.activity();
                         }
@@ -621,7 +654,7 @@ impl Notebook {
                         book.refresh_tabs();
                         Ok(())
                     }),
-                    reposition: Rc::new(|| Err("The Mac prototype stays on the right edge".into())),
+                    reposition: Rc::new(|| Err("Choose a position preset on Mac".into())),
                 },
             );
             let weak = Rc::downgrade(self);
