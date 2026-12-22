@@ -4,6 +4,14 @@ The active milestone is reliability, Wayland verification and release finishing 
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) owns remaining roadmap work. The [detailed verification record](manual-testing.md) contains results, fixtures, evidence and the remaining checklist. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Mac save failure and recovery, December 22
+
+[CI passed](https://github.com/0atxl/stickies/actions/runs/51027060076) for the AppleScript quit change in `82d3ed6`. The shared font loader now checks Pango's result on Mac and still accepts native registration on Linux and Windows. The Grok Apple Silicon VM built this change without warnings and verified the signature.
+
+A SQLite trigger in a temporary home directory rejected updates to Scratch. At 370 × 370 the error message ended after "Keep this note open an...". AppleScript returned cancellation (`-128`). The same process kept Scratch open, the unsaved text visible and the notes lock held. The stored body was still empty. After removing the trigger, Quit Stickies saved the original text once, exited and released the lock. Both runtime logs were empty.
+
+System Events listed Activity Monitor as frontmost while Scratch showed a caret. The check sent the text directly to the Stickies process. Ordinary keyboard focus remains unverified in this case. The normal profile reopened Today at 370 × 370 with the same checklist. The database and settings checksums did not change.
+
 ## Mac AppleScript quit, December 22
 
 [CI passed](https://github.com/0atxl/stickies/actions/runs/51024617004) for the Mac window fixes in `04dfcf5`. The subsequent change handles the AppleScript quit request in AppKit. [GTK 4.24.2](https://github.com/GNOME/gtk/blob/4.24.2/gtk/gtkapplication-quartz.c#L80-L95) reports cancellation after calling the app's quit action. The prototype now waits for that action to save pending edits and release the notes lock before replying. A failed save cancels the request and keeps Stickies open.
