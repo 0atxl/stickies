@@ -85,7 +85,7 @@ if [[ -d "$adwaita_src" ]]; then
     mkdir -p "$icons_dir/Adwaita"
     for item in index.theme symbolic scalable cursors; do
         if [[ -e "$adwaita_src/$item" ]]; then
-            cp -R "$adwaita_src/$item" "$icons_dir/Adwaita/"
+            cp -RL "$adwaita_src/$item" "$icons_dir/Adwaita/"
         fi
     done
     if [[ -f "$adwaita_src/index.theme" ]]; then
@@ -349,6 +349,14 @@ python3 scripts/prepare-macos-notices.py \
     --manifest "$manifest" \
     --cargo-target "$CARGO_TARGET" \
     --output-dir "$resources"
+
+# Ensure no dangling symlinks (such as Homebrew relative icon links) remain.
+broken_links="$(find "$app" -type l ! -exec test -e {} \; -print)"
+if [[ -n "$broken_links" ]]; then
+    echo "Broken symlinks found inside bundle:" >&2
+    echo "$broken_links" >&2
+    exit 1
+fi
 
 # Sign inside-out after install_name_tool edits so arm64 never SIGKILLs modified dylibs.
 sign_args=()
