@@ -115,11 +115,82 @@ static NSSize minimumNote, maximumNote;
 static BOOL queueGridPress(NSEvent *event);
 static void saveFrame(GtkWidget *widget, gpointer data);
 
-static const CGFloat depth = 22, stripWidth = 30;
-static const CGFloat classicLength = 72, classicPitch = 75;
-static const CGFloat stackedLength = 84, stackedPitch = 78, stackInset = 18;
+static const CGFloat depth = 22;
+static const CGFloat expandedThickness = 34, endPad = 8;
+static const CGFloat barWindowThickness = 16, barEndPad = 6;
+static const CGFloat tagWindowThickness = 22, tagEndPad = 6;
+static const CGFloat classicMaxLength = 72, classicGap = 3, classicInset = 4;
+static const CGFloat stackedMaxLength = 84, stackedGap = -6, stackInset = 18;
+static const CGFloat groupGap = 6;
+static const CGFloat toastPad = 8;
 static NSRectEdge dockEdge = NSMaxXEdge;
 static CGFloat markerOffset = 0.5;
+
+typedef NS_ENUM(NSInteger, StripLook) {
+    LookPlayfulClean,
+    LookPlayfulWavy,
+    LookPaper,
+    LookMinimalLight,
+    LookMinimalDark,
+    LookNotebook,
+};
+
+static CGImageRef edgeIconMasks[6];
+
+void stickies_set_icon(int slot, const uint8_t *alpha, int size) {
+    if (slot < 0 || slot >= 6 || !alpha || size <= 0) return;
+    CFIndex bytes = (CFIndex)size * (CFIndex)size;
+    // Copy into CFData so the CGImage owns its pixels after Rust frees the buffer.
+    CFDataRef data = CFDataCreate(kCFAllocatorDefault, alpha, bytes);
+    if (!data) return;
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+    CFRelease(data);
+    if (!provider) return;
+    CGImageRef image = CGImageCreate((size_t)size, (size_t)size, 8, 8, (size_t)size, NULL,
+                                     (CGBitmapInfo)kCGImageAlphaOnly, provider, NULL, true,
+                                     kCGRenderingIntentDefault);
+    CGDataProviderRelease(provider);
+    if (!image) return;
+    if (edgeIconMasks[slot]) CGImageRelease(edgeIconMasks[slot]);
+    edgeIconMasks[slot] = image;
+}
+
+static NSColor *srgb(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
+    return [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
+}
+
+static NSColor *colorFromArray(NSArray<NSNumber *> *rgb, NSColor *fallback) {
+    if (![rgb isKindOfClass:NSArray.class] || rgb.count < 3) return fallback;
+    return srgb(rgb[0].doubleValue, rgb[1].doubleValue, rgb[2].doubleValue, 1.0);
+}
+
+static StripLook lookFromModel(NSDictionary *model) {
+    NSString *theme = model[@"theme"];
+    if ([theme isEqualToString:@"playful-clean"]) return LookPlayfulClean;
+    if ([theme isEqualToString:@"playful-wavy"]) return LookPlayfulWavy;
+    if ([theme isEqualToString:@"paper"]) return LookPaper;
+    if ([theme isEqualToString:@"minimal-dark"]) return LookMinimalDark;
+    if ([theme isEqualToString:@"minimal-light"]) return LookMinimalLight;
+    if ([theme isEqualToString:@"notebook"]) return LookNotebook;
+    return [model[@"wavy"] boolValue] ? LookPlayfulWavy : LookPlayfulClean;
+}
+
+static NSFont *stripInterFont(CGFloat size, NSFontWeight weight) {
+    NSFontDescriptor *desc = [NSFontDescriptor fontDescriptorWithFontAttributes:@{
+        NSFontFamilyAttribute: @"Inter",
+        NSFontTraitsAttribute: @{NSFontWeightTrait: @(weight)},
+    }];
+    NSFont *inter = [NSFont fontWithDescriptor:desc size:size];
+    return (inter && [inter.familyName isEqualToString:@"Inter"])
+               ? inter
+               : [NSFont systemFontOfSize:size weight:weight];
+}
+
+static NSFont *stripTabFont(void) {
+    static NSFont *cached = nil;
+    if (!cached) cached = stripInterFont(10, NSFontWeightSemibold);
+    return cached;
+}
 
 static BOOL horizontalStrip(void) {
     return dockEdge == NSMinYEdge || dockEdge == NSMaxYEdge;
@@ -129,7 +200,7 @@ static NSRect noteArea(NSScreen *screen, BOOL docked) {
     NSRect work = screen.visibleFrame;
     if (!docked) return work;
     NSRect stripArea, available;
-    NSDivideRect(work, &stripArea, &available, stripWidth + 6, dockEdge);
+    NSDivideRect(work, &stripArea, &available, depth + 6, dockEdge);
     return available;
 }
 
@@ -181,7 +252,262 @@ static void dragNote(GtkWidget *grip, GtkWidget *edge, NSRect start, NSPoint ori
     [window setFrame:frame display:NO];
 }
 
+static void edgeShadowOffset(BOOL activePaper, CGFloat *dx, CGFloat *dy) {
+    switch (dockEdge) {
+        case NSMaxXEdge: *dx = -2; *dy = activePaper ? 3 : 2; break;
+        case NSMinXEdge: *dx = 2; *dy = activePaper ? 3 : 2; break;
+        case NSMaxYEdge: *dx = 0; *dy = activePaper ? 3 : 2; break;
+        case NSMinYEdge: *dx = 0; *dy = activePaper ? -3 : -2; break;
+    }
+}
+
+// CoreGraphics shadow Y always points up, even inside a flipped NSView.
+static void applyCSSShadow(CGContextRef ctx, CGFloat cssDx, CGFloat cssDy, CGFloat blur,
+                           NSColor *color) {
+    CGContextSetShadowWithColor(ctx, CGSizeMake(cssDx, -cssDy), blur, color.CGColor);
+}
+
+static CGPathRef createTabPath(NSRect rect, CGFloat radius, BOOL closed, CGFloat strokeInset) {
+    CGFloat minX = NSMinX(rect), maxX = NSMaxX(rect);
+    CGFloat minY = NSMinY(rect), maxY = NSMaxY(rect);
+    switch (dockEdge) {
+        case NSMaxXEdge:
+            minX += strokeInset; minY += strokeInset; maxY -= strokeInset;
+            break;
+        case NSMinXEdge:
+            maxX -= strokeInset; minY += strokeInset; maxY -= strokeInset;
+            break;
+        case NSMaxYEdge:
+            minX += strokeInset; maxX -= strokeInset; maxY -= strokeInset;
+            break;
+        case NSMinYEdge:
+            minX += strokeInset; maxX -= strokeInset; minY += strokeInset;
+            break;
+    }
+    CGFloat r = MAX(0, MIN(radius - strokeInset, MIN(maxX - minX, maxY - minY) / 2.0));
+    CGMutablePathRef path = CGPathCreateMutable();
+    switch (dockEdge) {
+        case NSMaxXEdge:
+            // Screen edge is maxX; round top-left and bottom-left.
+            CGPathMoveToPoint(path, NULL, maxX, minY);
+            CGPathAddArcToPoint(path, NULL, minX, minY, minX, maxY, r);
+            CGPathAddArcToPoint(path, NULL, minX, maxY, maxX, maxY, r);
+            CGPathAddLineToPoint(path, NULL, maxX, maxY);
+            break;
+        case NSMinXEdge:
+            // Screen edge is minX; round top-right and bottom-right.
+            CGPathMoveToPoint(path, NULL, minX, minY);
+            CGPathAddArcToPoint(path, NULL, maxX, minY, maxX, maxY, r);
+            CGPathAddArcToPoint(path, NULL, maxX, maxY, minX, maxY, r);
+            CGPathAddLineToPoint(path, NULL, minX, maxY);
+            break;
+        case NSMaxYEdge:
+            // Screen edge is minY (top in flipped view); round bottom-left and bottom-right.
+            CGPathMoveToPoint(path, NULL, maxX, minY);
+            CGPathAddArcToPoint(path, NULL, maxX, maxY, minX, maxY, r);
+            CGPathAddArcToPoint(path, NULL, minX, maxY, minX, minY, r);
+            CGPathAddLineToPoint(path, NULL, minX, minY);
+            break;
+        case NSMinYEdge:
+            // Screen edge is maxY (bottom in flipped view); round top-left and top-right.
+            CGPathMoveToPoint(path, NULL, minX, maxY);
+            CGPathAddArcToPoint(path, NULL, minX, minY, maxX, minY, r);
+            CGPathAddArcToPoint(path, NULL, maxX, minY, maxX, maxY, r);
+            CGPathAddLineToPoint(path, NULL, maxX, maxY);
+            break;
+    }
+    if (closed) CGPathCloseSubpath(path);
+    return path;
+}
+
+static void drawIconMask(CGContextRef ctx, CGImageRef mask, NSRect rect, NSColor *tint) {
+    if (!mask) return;
+    CGContextSaveGState(ctx);
+    // Flip local Y inside the flipped NSView so the mask draws upright.
+    CGContextTranslateCTM(ctx, NSMinX(rect), NSMaxY(rect));
+    CGContextScaleCTM(ctx, 1, -1);
+    CGRect local = CGRectMake(0, 0, NSWidth(rect), NSHeight(rect));
+    CGContextClipToMask(ctx, local, mask);
+    CGContextSetFillColorWithColor(ctx, tint.CGColor);
+    CGContextFillRect(ctx, local);
+    CGContextRestoreGState(ctx);
+}
+
+static NSSize toastSizeForView(NSString *message, NSString *buttonTitle) {
+    NSDictionary *labelAttrs = @{NSFontAttributeName: stripInterFont(12, NSFontWeightRegular)};
+    NSDictionary *btnAttrs = @{NSFontAttributeName: stripInterFont(12, NSFontWeightMedium)};
+    CGFloat labelW = ceil([message sizeWithAttributes:labelAttrs].width);
+    CGFloat btnW = ceil([buttonTitle sizeWithAttributes:btnAttrs].width) + 12;
+    CGFloat cardW = 8 + labelW + 10 + btnW + 8;
+    CGFloat cardH = 4 + 22 + 4;
+    return NSMakeSize(cardW + toastPad * 2, cardH + toastPad * 2);
+}
+
 static gboolean runCommand(gpointer data);
+static void activateNoteAction(const char *name, GVariant *parameter);
+
+@interface UndoToastView : NSView {
+    BOOL hovering;
+    BOOL pressed;
+    NSTrackingArea *tracking;
+}
+@property(nonatomic) StripLook look;
+@property(nonatomic) uint64_t noteID;
+@property(nonatomic) NSRect buttonRect;
+@property(nonatomic, copy) void (^onUndo)(uint64_t noteID);
+@end
+
+@implementation UndoToastView
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)acceptsFirstResponder { return NO; }
+
+- (instancetype)initWithFrame:(NSRect)frame look:(StripLook)look noteID:(uint64_t)noteID {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _look = look;
+        _noteID = noteID;
+    }
+    return self;
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (tracking) [self removeTrackingArea:tracking];
+    tracking = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:tracking];
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    BOOL inside = NSPointInRect(p, self.buttonRect);
+    if (hovering != inside) {
+        hovering = inside;
+        self.needsDisplay = YES;
+    }
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    if (hovering || pressed) {
+        hovering = NO;
+        pressed = NO;
+        self.needsDisplay = YES;
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if (NSPointInRect(p, self.buttonRect)) {
+        pressed = YES;
+        self.needsDisplay = YES;
+    }
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    BOOL fire = pressed && NSPointInRect(p, self.buttonRect);
+    pressed = NO;
+    hovering = NSPointInRect(p, self.buttonRect);
+    self.needsDisplay = YES;
+    if (fire && self.onUndo) self.onUndo(self.noteID);
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    NSColor *fill, *ink, *border, *buttonInk, *shadowColor;
+    CGFloat borderWidth = 1.0, shadowDx = 0, shadowDy = 2, shadowBlur = 6;
+    switch (self.look) {
+        case LookPlayfulClean:
+            fill = srgb(1, 1, 1, 1);
+            ink = srgb(0.125, 0.161, 0.137, 1);
+            border = srgb(0.902, 0.882, 0.898, 1);
+            buttonInk = ink;
+            shadowColor = srgb(0, 0, 0, 0.18);
+            break;
+        case LookPlayfulWavy:
+            fill = srgb(1, 1, 1, 1);
+            ink = srgb(0.125, 0.161, 0.137, 1);
+            border = ink;
+            buttonInk = ink;
+            borderWidth = 1.5;
+            shadowDx = 2; shadowDy = 2; shadowBlur = 0;
+            shadowColor = srgb(0.078, 0.094, 0.082, 0.64);
+            break;
+        case LookPaper:
+            fill = srgb(0.980, 0.957, 0.894, 1);
+            ink = srgb(0.188, 0.161, 0.133, 1);
+            border = srgb(0.855, 0.831, 0.773, 1);
+            buttonInk = ink;
+            shadowColor = srgb(0, 0, 0, 0.18);
+            break;
+        case LookMinimalLight:
+            fill = srgb(1, 1, 1, 1);
+            ink = srgb(0.145, 0.173, 0.204, 1);
+            border = srgb(0.851, 0.878, 0.910, 1);
+            buttonInk = ink;
+            shadowColor = srgb(0, 0, 0, 0.18);
+            break;
+        case LookMinimalDark:
+            fill = srgb(0.149, 0.165, 0.200, 1);
+            ink = srgb(0.929, 0.941, 0.957, 1);
+            border = srgb(0.239, 0.263, 0.314, 1);
+            buttonInk = ink;
+            shadowBlur = 8;
+            shadowColor = srgb(0, 0, 0, 0.40);
+            break;
+        case LookNotebook:
+            fill = srgb(0.984, 0.973, 0.945, 1);
+            ink = srgb(0.165, 0.141, 0.125, 1);
+            border = srgb(0.773, 0.749, 0.706, 1);
+            buttonInk = srgb(0.173, 0.310, 0.620, 1);
+            shadowColor = srgb(0, 0, 0, 0.18);
+            break;
+    }
+    NSRect card = NSInsetRect(self.bounds, toastPad, toastPad);
+    NSBezierPath *cardPath = [NSBezierPath bezierPathWithRoundedRect:card xRadius:8 yRadius:8];
+    CGContextSaveGState(ctx);
+    applyCSSShadow(ctx, shadowDx, shadowDy, shadowBlur, shadowColor);
+    [fill setFill];
+    [cardPath fill];
+    CGContextRestoreGState(ctx);
+
+    NSRect strokeRect = NSInsetRect(card, borderWidth / 2.0, borderWidth / 2.0);
+    NSBezierPath *borderPath = [NSBezierPath bezierPathWithRoundedRect:strokeRect
+                                                               xRadius:MAX(0, 8 - borderWidth / 2.0)
+                                                               yRadius:MAX(0, 8 - borderWidth / 2.0)];
+    borderPath.lineWidth = borderWidth;
+    [border setStroke];
+    [borderPath stroke];
+
+    NSDictionary *labelAttrs = @{
+        NSFontAttributeName: stripInterFont(12, NSFontWeightRegular),
+        NSForegroundColorAttributeName: ink,
+    };
+    NSDictionary *btnAttrs = @{
+        NSFontAttributeName: stripInterFont(12, NSFontWeightMedium),
+        NSForegroundColorAttributeName: buttonInk,
+    };
+    NSSize labelSize = [@"Note deleted" sizeWithAttributes:labelAttrs];
+    NSSize btnSize = [@"Undo" sizeWithAttributes:btnAttrs];
+    CGFloat textY = floor(NSMidY(card) - labelSize.height / 2.0);
+    [@"Note deleted" drawAtPoint:NSMakePoint(NSMinX(card) + 8, textY) withAttributes:labelAttrs];
+
+    CGFloat btnW = ceil(btnSize.width) + 12;
+    NSRect btnRect = NSMakeRect(NSMaxX(card) - 8 - btnW, NSMinY(card) + 4, btnW, 22);
+    self.buttonRect = btnRect;
+    if (hovering || pressed) {
+        [[ink colorWithAlphaComponent:pressed ? 0.14 : 0.08] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:btnRect xRadius:5 yRadius:5] fill];
+    }
+    CGFloat btnY = floor(NSMidY(btnRect) - btnSize.height / 2.0);
+    [@"Undo" drawAtPoint:NSMakePoint(floor(NSMidX(btnRect) - btnSize.width / 2.0), btnY)
+          withAttributes:btnAttrs];
+}
+@end
 
 static NSAppleEventManagerSuspensionID pendingQuit;
 
@@ -396,39 +722,23 @@ void stickies_prepare(int minWidth, int minHeight, int maxWidth, int maxHeight) 
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
-static CGFloat toolsStart(NSDictionary *model) {
-    NSUInteger count = [model[@"tabs"] count];
-    if (count && [model[@"stacked"] boolValue])
-        return 2 * stackInset + (count - 1) * stackedPitch + stackedLength;
-    return 4 + count * classicPitch;
-}
-
-// Offset zero is left or top. The visible frame excludes the menu bar and Dock.
-static NSRect edgeFrame(BOOL expanded, NSDictionary *model) {
-    NSRect screen = NSScreen.screens.firstObject.visibleFrame;
-    BOOL tag = [model[@"tag"] boolValue];
-    NSInteger count = [model[@"tabs"] count];
-    CGFloat length = expanded ? toolsStart(model) + 3 * depth + 6 :
-                     tag ? MAX(1, count) * 10 + 22 : 44;
-    CGFloat thickness = expanded ? stripWidth : tag ? 16 : 11;
-    CGFloat span = horizontalStrip() ? NSWidth(screen) : NSHeight(screen);
-    CGFloat start = 18 + floor(MAX(0, span - length - 36) * markerOffset);
-    if (horizontalStrip()) {
-        CGFloat y = dockEdge == NSMinYEdge ? NSMinY(screen) : NSMaxY(screen) - thickness;
-        return NSMakeRect(NSMinX(screen) + start, y, length, thickness);
-    }
-    CGFloat x = dockEdge == NSMinXEdge ? NSMinX(screen) : NSMaxX(screen) - thickness;
-    return NSMakeRect(x, NSMaxY(screen) - start - length, thickness, length);
-}
-
 @interface StickiesStrip : NSView
 @property(nonatomic, copy) NSDictionary *model;
 @property(nonatomic) BOOL expanded;
 @property(nonatomic) NSInteger hovered;
 @property(nonatomic) CGFloat hoverPosition;
+@property(nonatomic) CGFloat cachedHorizWidth;
+@property(nonatomic) NSInteger cachedHorizCount;
+@property(nonatomic) CGFloat cachedHorizAvail;
+@property(nonatomic, strong) NSTrackingArea *trackingArea;
 @property(nonatomic, strong) EdgePanel *toast;
+@property(nonatomic, strong) EdgePanel *fadingToast;
 @property(nonatomic, strong) NSTimer *expiry;
 @property(nonatomic) uint64_t deletedID;
+- (CGFloat)tabLength;
+- (CGFloat)toolsStart;
+- (CGFloat)currentEndPad;
+- (NSRect)targetFrameForExpanded:(BOOL)expanded;
 - (void)hideUndo;
 - (void)showUndo:(uint64_t)noteID;
 - (void)reveal:(BOOL)expanded;
@@ -475,12 +785,6 @@ static gboolean runCommand(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-static NSColor *tabColor(NSDictionary *tab) {
-    NSArray<NSNumber *> *rgb = tab[@"color"];
-    return [NSColor colorWithSRGBRed:rgb[0].doubleValue green:rgb[1].doubleValue
-                                blue:rgb[2].doubleValue alpha:1];
-}
-
 @implementation StickiesStrip
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
@@ -491,35 +795,161 @@ static NSColor *tabColor(NSDictionary *tab) {
     return !app.preparing && app.note && gtk_widget_get_mapped(app.note);
 }
 
+- (CGFloat)currentEndPad {
+    return self.expanded ? endPad : ([self.model[@"tag"] boolValue] ? tagEndPad : barEndPad);
+}
+
+- (CGFloat)tabLength {
+    BOOL stacked = [self.model[@"stacked"] boolValue];
+    CGFloat gap = stacked ? stackedGap : classicGap;
+    CGFloat inset = stacked ? stackInset : classicInset;
+    NSInteger rawVisible = [self.model[@"visible_notes"] integerValue];
+    NSInteger visibleNotes = MAX(1, rawVisible > 0 ? rawVisible : 4);
+    NSScreen *screenObj = NSScreen.screens.firstObject ?: NSScreen.mainScreen;
+    NSRect screen = screenObj ? screenObj.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    CGFloat span = horizontalStrip() ? NSWidth(screen) : NSHeight(screen);
+    CGFloat reserved = (visibleNotes - 1) * gap + 2 * inset + groupGap + 3 * depth + 36;
+    if (!horizontalStrip()) {
+        CGFloat maxLen = stacked ? stackedMaxLength : classicMaxLength;
+        CGFloat avail = floor((span - reserved) / visibleNotes);
+        return MAX(depth, MIN(maxLen, avail));
+    }
+    CGFloat avail = MAX(depth, floor((span - reserved) / visibleNotes));
+    NSInteger count = (NSInteger)self.tabs.count;
+    if (self.expanded && self.cachedHorizWidth > 0 &&
+        self.cachedHorizCount == count && self.cachedHorizAvail == avail)
+        return self.cachedHorizWidth;
+    StripLook look = lookFromModel(self.model);
+    NSDictionary *attrs = @{
+        NSFontAttributeName: stripTabFont(),
+        NSKernAttributeName: look == LookNotebook ? @0.3 : @0.4,
+    };
+    CGFloat maxTitleW = 0;
+    for (NSDictionary *tab in self.tabs) {
+        NSString *title = tab[@"title"];
+        if (title) maxTitleW = MAX(maxTitleW, [title sizeWithAttributes:attrs].width);
+    }
+    CGFloat width = MIN(avail, MAX(64, MIN(90, ceil(maxTitleW) + 14)));
+    self.cachedHorizWidth = width;
+    self.cachedHorizCount = count;
+    self.cachedHorizAvail = avail;
+    return width;
+}
+
+- (CGFloat)toolsStart {
+    NSUInteger count = self.tabs.count;
+    if (!count) return 0;
+    BOOL stacked = [self.model[@"stacked"] boolValue];
+    CGFloat gap = stacked ? stackedGap : classicGap;
+    CGFloat inset = stacked ? stackInset : classicInset;
+    return 2 * inset + count * [self tabLength] + (count - 1) * gap + groupGap;
+}
+
+- (CGFloat)contentLengthForExpanded:(BOOL)expanded {
+    if (expanded) return [self toolsStart] + 3 * depth;
+    if ([self.model[@"tag"] boolValue]) return MAX(1, (NSInteger)self.tabs.count) * 10 + 23;
+    return 44;
+}
+
+// Offset zero is left or top. The visible frame excludes the menu bar and Dock.
+- (NSRect)targetFrameForExpanded:(BOOL)expanded {
+    NSScreen *screenObj = NSScreen.screens.firstObject ?: NSScreen.mainScreen;
+    NSRect screen = screenObj ? screenObj.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    BOOL tag = [self.model[@"tag"] boolValue];
+    CGFloat contentLength = [self contentLengthForExpanded:expanded];
+    CGFloat pad = expanded ? endPad : (tag ? tagEndPad : barEndPad);
+    CGFloat thickness = expanded ? expandedThickness : (tag ? tagWindowThickness : barWindowThickness);
+    CGFloat span = horizontalStrip() ? NSWidth(screen) : NSHeight(screen);
+    CGFloat start = 18 + floor(MAX(0, span - contentLength - 36) * markerOffset);
+    if (horizontalStrip()) {
+        CGFloat y = dockEdge == NSMinYEdge ? NSMinY(screen) : NSMaxY(screen) - thickness;
+        return NSMakeRect(NSMinX(screen) + start - pad, y, contentLength + 2 * pad, thickness);
+    }
+    CGFloat x = dockEdge == NSMinXEdge ? NSMinX(screen) : NSMaxX(screen) - thickness;
+    return NSMakeRect(x, NSMaxY(screen) - start - contentLength - pad, thickness,
+                      contentLength + 2 * pad);
+}
+
+- (NSRect)stripHitRect {
+    CGFloat pad = [self currentEndPad];
+    CGFloat length = [self contentLengthForExpanded:self.expanded];
+    CGFloat thickness = self.expanded ? 28 : ([self.model[@"tag"] boolValue] ? 16 : 11);
+    return [self rectAt:pad length:length thickness:thickness];
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (self.trackingArea) [self removeTrackingArea:self.trackingArea];
+    self.trackingArea = [[NSTrackingArea alloc]
+        initWithRect:[self stripHitRect]
+             options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:self.trackingArea];
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    return NSPointInRect(local, [self stripHitRect]) ? [super hitTest:point] : nil;
+}
+
 - (void)positionUndo {
     if (!self.toast) return;
     NSRect frame = self.window.frame;
-    NSRect work = NSScreen.screens.firstObject.visibleFrame;
+    NSScreen *screenObj = NSScreen.screens.firstObject ?: NSScreen.mainScreen;
+    NSRect work = screenObj ? screenObj.visibleFrame : NSMakeRect(0, 0, 1280, 800);
     NSSize size = self.toast.frame.size;
     CGFloat x = NSMidX(frame) - size.width / 2;
     CGFloat y = NSMidY(frame) - size.height / 2;
-    // Leave room for the expanded strip even while only the marker is visible.
-    CGFloat inset = stripWidth + 8;
+    // Place the visible toast card 8 pt inward from the 22 pt strip edge.
+    CGFloat inset = depth + 8 - toastPad;
     switch (dockEdge) {
         case NSMinXEdge: x = NSMinX(work) + inset; break;
         case NSMaxXEdge: x = NSMaxX(work) - inset - size.width; break;
         case NSMinYEdge: y = NSMinY(work) + inset; break;
         case NSMaxYEdge: y = NSMaxY(work) - inset - size.height; break;
     }
-    x = MAX(NSMinX(work), MIN(x, NSMaxX(work) - size.width));
-    y = MAX(NSMinY(work), MIN(y, NSMaxY(work) - size.height));
+    x = MAX(NSMinX(work) - toastPad, MIN(x, NSMaxX(work) - size.width + toastPad));
+    y = MAX(NSMinY(work) - toastPad, MIN(y, NSMaxY(work) - size.height + toastPad));
     [self.toast setFrameOrigin:NSMakePoint(floor(x), floor(y))];
 }
 
 - (void)hideUndo {
     [self.expiry invalidate];
     self.expiry = nil;
+    if (self.fadingToast) {
+        [self.fadingToast orderOut:nil];
+        self.fadingToast = nil;
+    }
     [self.toast orderOut:nil];
     self.toast = nil;
 }
 
-- (void)restoreNote:(id)sender {
-    uint64_t noteID = self.deletedID;
+- (void)expireUndo {
+    self.expiry = nil;
+    EdgePanel *closing = self.toast;
+    if (!closing) return;
+    self.toast = nil;
+    BOOL fade = [self.model[@"motion"] boolValue] &&
+                !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    if (!fade) {
+        [closing orderOut:nil];
+        return;
+    }
+    if (self.fadingToast) [self.fadingToast orderOut:nil];
+    self.fadingToast = closing;
+    __weak StickiesStrip *weakSelf = self;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = 0.12;
+        [[closing animator] setAlphaValue:0];
+    } completionHandler:^{
+        [closing orderOut:nil];
+        StickiesStrip *strongSelf = weakSelf;
+        if (strongSelf && strongSelf.fadingToast == closing) strongSelf.fadingToast = nil;
+    }];
+}
+
+- (void)restoreNote:(uint64_t)noteID {
     [self hideUndo];
     activateNoteAction("undo-delete", g_variant_new_uint64(noteID));
 }
@@ -527,28 +957,24 @@ static NSColor *tabColor(NSDictionary *tab) {
 - (void)showUndo:(uint64_t)noteID {
     [self hideUndo];
     self.deletedID = noteID;
-    EdgePanel *toast = [[EdgePanel alloc] initWithContentRect:NSMakeRect(0, 0, 182, 42)
+    NSSize size = toastSizeForView(@"Note deleted", @"Undo");
+    EdgePanel *toast = [[EdgePanel alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height)
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
     toast.level = NSFloatingWindowLevel;
     toast.hidesOnDeactivate = NO;
     toast.opaque = NO;
     toast.backgroundColor = NSColor.clearColor;
-    NSBox *box = [[NSBox alloc] initWithFrame:toast.contentView.bounds];
-    box.boxType = NSBoxCustom;
-    box.titlePosition = NSNoTitle;
-    box.contentViewMargins = NSZeroSize;
-    box.cornerRadius = 14;
-    box.borderWidth = 0;
-    box.fillColor = NSColor.windowBackgroundColor;
-    NSTextField *label = [NSTextField labelWithString:@"Note deleted"];
-    [label sizeToFit];
-    [label setFrameOrigin:NSMakePoint(14, 13)];
-    NSButton *undo = [NSButton buttonWithTitle:@"Undo" target:self action:@selector(restoreNote:)];
-    undo.frame = NSMakeRect(108, 6, 66, 30);
-    [box.contentView addSubview:label];
-    [box.contentView addSubview:undo];
-    toast.contentView = box;
+    toast.hasShadow = NO;
+    toast.acceptsMouseMovedEvents = YES;
+    UndoToastView *view = [[UndoToastView alloc] initWithFrame:toast.contentView.bounds
+                                                          look:lookFromModel(self.model)
+                                                        noteID:noteID];
+    __weak StickiesStrip *weakSelf = self;
+    view.onUndo = ^(uint64_t deletedID) {
+        [weakSelf restoreNote:deletedID];
+    };
+    toast.contentView = view;
     self.toast = toast;
     [self positionUndo];
     BOOL fade = [self.model[@"motion"] boolValue] &&
@@ -562,17 +988,19 @@ static NSColor *tabColor(NSDictionary *tab) {
         } completionHandler:nil];
     }
     self.expiry = [NSTimer scheduledTimerWithTimeInterval:6 repeats:NO block:^(NSTimer *timer) {
-        [strip hideUndo];
+        [weakSelf expireUndo];
     }];
 }
 
 - (void)reveal:(BOOL)expanded {
     BOOL opening = expanded && !self.expanded;
+    if (!expanded) self.cachedHorizWidth = 0;
     self.expanded = expanded;
     self.hovered = -1;
     self.hoverPosition = NAN;
-    NSRect frame = edgeFrame(expanded, self.model);
+    NSRect frame = [self targetFrameForExpanded:expanded];
     if (!NSEqualRects(frame, self.window.frame)) [self.window setFrame:frame display:YES];
+    [self updateTrackingAreas];
     [self positionUndo];
     if (opening && [self.model[@"motion"] boolValue] &&
         !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
@@ -607,16 +1035,19 @@ static NSColor *tabColor(NSDictionary *tab) {
 }
 
 - (NSRect)ticketAt:(NSInteger)i {
+    CGFloat len = [self tabLength];
     if (![self.model[@"stacked"] boolValue]) {
         CGFloat pull = [self selectedTab:i] || i == self.hovered ? 4 : 0;
-        return [self rectAt:4 + i * classicPitch length:classicLength thickness:depth + pull];
+        CGFloat pitch = len + classicGap;
+        return [self rectAt:endPad + classicInset + i * pitch length:len thickness:depth + pull];
     }
-    CGFloat position = stackInset + i * stackedPitch;
+    CGFloat pitch = len + stackedGap;
+    CGFloat position = endPad + stackInset + i * pitch;
     // Split extra length between the two ends, preserving six points of overlap.
     for (NSInteger j = 0; j < (NSInteger)self.tabs.count; j++)
-        position += (j < i ? 0.5 : -0.5) * stackedLength * [self growth:j];
+        position += (j < i ? 0.5 : -0.5) * len * [self growth:j];
     CGFloat scale = 1 + [self growth:i];
-    return [self rectAt:position length:stackedLength * scale thickness:depth * scale];
+    return [self rectAt:position length:len * scale thickness:depth * scale];
 }
 
 // Paint from the outside in. Use the same order when picking overlapping tabs.
@@ -634,18 +1065,26 @@ static NSColor *tabColor(NSDictionary *tab) {
 
 - (NSInteger)itemAt:(NSEvent *)event {
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    CGFloat along = horizontalStrip() ? point.x : point.y;
-    CGFloat tools = toolsStart(self.model);
+    CGFloat along = (horizontalStrip() ? point.x : point.y) - endPad;
+    CGFloat tools = [self toolsStart];
     if (along >= tools && along < tools + 3 * depth &&
-        NSPointInRect(point, [self rectAt:tools length:3 * depth thickness:stripWidth - 2]))
+        NSPointInRect(point, [self rectAt:endPad + tools length:3 * depth thickness:28]))
         return self.tabs.count + (NSInteger)((along - tools) / depth);
+    if (!self.tabs.count) return -1;
     // Keep the original full-depth click targets for Classic tabs.
     if (![self.model[@"stacked"] boolValue]) {
-        if (along < 4 || along >= tools ||
-            !NSPointInRect(point, [self rectAt:4 length:tools - 4 thickness:stripWidth - 2]))
+        CGFloat len = [self tabLength];
+        CGFloat pitch = len + classicGap;
+        CGFloat span = tools - groupGap;
+        if (along < classicInset || along >= span ||
+            !NSPointInRect(point, [self rectAt:endPad + classicInset length:span - classicInset
+                                     thickness:28]))
             return -1;
-        NSInteger index = (NSInteger)((along - 4) / classicPitch);
-        return along - 4 - index * classicPitch < classicLength ? index : -1;
+        NSInteger index = (NSInteger)((along - classicInset) / pitch);
+        return (index < (NSInteger)self.tabs.count &&
+                along - classicInset - index * pitch < len)
+                   ? index
+                   : -1;
     }
     for (NSNumber *item in [self.paintOrder reverseObjectEnumerator]) {
         NSInteger i = item.integerValue;
@@ -663,11 +1102,15 @@ static NSColor *tabColor(NSDictionary *tab) {
     BOOL stacked = [self.model[@"stacked"] boolValue];
     if (stacked) {
         NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-        CGFloat along = horizontalStrip() ? point.x : point.y;
+        CGFloat along = (horizontalStrip() ? point.x : point.y) - endPad;
         NSInteger count = self.tabs.count;
-        CGFloat pos = (along - stackInset - stackedLength / 2) / stackedPitch;
-        self.hoverPosition = count && along >= stackInset &&
-            along < toolsStart(self.model) - stackInset ? MAX(0, MIN(count - 1, pos)) : NAN;
+        CGFloat len = [self tabLength];
+        CGFloat pitch = len + stackedGap;
+        CGFloat pos = (along - stackInset - len / 2.0) / pitch;
+        CGFloat tabEnd = [self toolsStart] - groupGap;
+        self.hoverPosition = (count && along >= 0 && along < tabEnd)
+                                 ? MAX(0, MIN(count - 1, pos))
+                                 : NAN;
     }
     NSInteger item = [self itemAt:event];
     if (stacked || self.hovered != item) {
@@ -676,7 +1119,9 @@ static NSColor *tabColor(NSDictionary *tab) {
     }
 }
 - (void)mouseExited:(NSEvent *)event {
-    if (NSPointInRect(NSEvent.mouseLocation, self.window.frame)) return;
+    NSPoint local = [self convertPoint:[self.window convertPointFromScreen:NSEvent.mouseLocation]
+                              fromView:nil];
+    if (NSPointInRect(local, [self stripHitRect])) return;
     self.hovered = -1;
     self.hoverPosition = NAN;
     if (self.expanded && !self.editing) [self reveal:NO];
@@ -704,31 +1149,343 @@ static NSColor *tabColor(NSDictionary *tab) {
     }
 }
 
-- (void)drawTicket:(NSRect)rect color:(NSColor *)color ink:(NSColor *)ink {
-    // Extend past the screen to keep the two attached corners square.
-    if (horizontalStrip()) {
-        if (dockEdge == NSMaxYEdge) rect.origin.y -= 16;
-        rect.size.height += 16;
-    } else {
-        if (dockEdge == NSMinXEdge) rect.origin.x -= 16;
-        rect.size.width += 16;
+- (void)drawCleanSheenInContext:(CGContextRef)ctx rect:(NSRect)rect {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    if (!space) return;
+    CGFloat components[] = {
+        1.0, 1.0, 1.0, 0.14,
+        1.0, 1.0, 1.0, 0.00,
+        0.0, 0.0, 0.0, 0.04,
+    };
+    CGFloat locations[] = {0.0, 0.6, 1.0};
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, components, locations, 3);
+    CGColorSpaceRelease(space);
+    if (!gradient) return;
+    // CSS 160deg in flipped (y-down) coordinates points along (sin 160, -cos 160).
+    CGFloat dx = sin(160.0 * M_PI / 180.0);
+    CGFloat dy = -cos(160.0 * M_PI / 180.0);
+    CGFloat span = (fabs(dx) * NSWidth(rect) + fabs(dy) * NSHeight(rect)) / 2.0;
+    CGPoint center = NSMakePoint(NSMidX(rect), NSMidY(rect));
+    CGContextDrawLinearGradient(
+        ctx, gradient,
+        CGPointMake(center.x - dx * span, center.y - dy * span),
+        CGPointMake(center.x + dx * span, center.y + dy * span),
+        kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+    CGGradientRelease(gradient);
+}
+
+- (void)drawCleanHighlightInContext:(CGContextRef)ctx rect:(NSRect)rect
+                             radius:(CGFloat)radius topColor:(NSColor *)topColor
+                        bottomColor:(NSColor *)bottomColor {
+    CGFloat minX = NSMinX(rect), maxX = NSMaxX(rect);
+    CGFloat minY = NSMinY(rect), maxY = NSMaxY(rect);
+    CGContextSetLineWidth(ctx, 1.0);
+    // Inward and top/start highlight, aligned inside the clipped path.
+    if (topColor) {
+        CGContextSetStrokeColorWithColor(ctx, topColor.CGColor);
+        CGPathRef border = createTabPath(rect, radius, NO, 0.5);
+        CGContextAddPath(ctx, border);
+        CGContextStrokePath(ctx);
+        CGPathRelease(border);
     }
-    BOOL wavy = [self.model[@"wavy"] boolValue];
-    CGFloat radius = wavy ? 12 : 16;
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius];
+    if (bottomColor) {
+        CGContextSetStrokeColorWithColor(ctx, bottomColor.CGColor);
+        CGContextBeginPath(ctx);
+        if (horizontalStrip()) {
+            CGContextMoveToPoint(ctx, maxX - 0.5, minY);
+            CGContextAddLineToPoint(ctx, maxX - 0.5, maxY);
+        } else {
+            CGContextMoveToPoint(ctx, minX, maxY - 0.5);
+            CGContextAddLineToPoint(ctx, maxX, maxY - 0.5);
+        }
+        CGContextStrokePath(ctx);
+    }
+}
+
+- (void)drawAccentStripeInContext:(CGContextRef)ctx rect:(NSRect)rect
+                            color:(NSColor *)accent leading:(BOOL)leading {
+    NSRect stripe;
+    if (leading) {
+        stripe = horizontalStrip()
+                     ? NSMakeRect(NSMinX(rect), NSMinY(rect), 2, NSHeight(rect))
+                     : NSMakeRect(NSMinX(rect), NSMinY(rect), NSWidth(rect), 2);
+    } else {
+        switch (dockEdge) {
+            case NSMaxXEdge:
+                stripe = NSMakeRect(NSMinX(rect), NSMinY(rect), 2, NSHeight(rect));
+                break;
+            case NSMinXEdge:
+                stripe = NSMakeRect(NSMaxX(rect) - 2, NSMinY(rect), 2, NSHeight(rect));
+                break;
+            case NSMaxYEdge:
+                stripe = NSMakeRect(NSMinX(rect), NSMaxY(rect) - 2, NSWidth(rect), 2);
+                break;
+            case NSMinYEdge:
+                stripe = NSMakeRect(NSMinX(rect), NSMinY(rect), NSWidth(rect), 2);
+                break;
+        }
+    }
+    CGContextSetFillColorWithColor(ctx, accent.CGColor);
+    CGContextFillRect(ctx, stripe);
+}
+
+- (void)drawTabAt:(NSInteger)index rect:(NSRect)ticket look:(StripLook)look {
+    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    NSDictionary *tab = self.tabs[index];
+    BOOL active = [self selectedTab:index];
+    BOOL stacked = [self.model[@"stacked"] boolValue];
+    NSColor *tabFill = colorFromArray(tab[@"fill"], NSColor.whiteColor);
+    NSColor *accent = colorFromArray(tab[@"accent"], tabFill);
+    CGFloat radius = look == LookPlayfulWavy ? 12 : (look == LookNotebook ? 8 : 10);
+    CGFloat sdx = 0, sdy = 0;
+    edgeShadowOffset(look == LookPaper && active, &sdx, &sdy);
+
+    NSColor *fill, *ink, *border = nil, *shadowColor;
+    CGFloat borderWidth = 1.0, shadowBlur = 6;
+    BOOL leadingStripe = NO, inwardStripe = NO;
+    switch (look) {
+        case LookPlayfulClean:
+            fill = tabFill;
+            ink = srgb(0.125, 0.161, 0.137, 1);
+            shadowColor = srgb(0, 0, 0, 0.24);
+            break;
+        case LookPlayfulWavy:
+            fill = tabFill;
+            ink = srgb(0.125, 0.161, 0.137, 1);
+            border = ink;
+            borderWidth = 1.5;
+            shadowBlur = 0;
+            shadowColor = srgb(0.078, 0.094, 0.082, 0.64);
+            break;
+        case LookPaper:
+            fill = active ? srgb(1.0, 0.976, 0.922, 1) : srgb(0.980, 0.957, 0.894, 1);
+            ink = srgb(0.188, 0.161, 0.133, 1);
+            border = srgb(0.188, 0.161, 0.133, stacked && active ? 0.56 : 0.16);
+            shadowBlur = active ? 8 : 6;
+            shadowColor = srgb(0.094, 0.071, 0.039, active ? 0.30 : 0.22);
+            leadingStripe = YES;
+            break;
+        case LookMinimalLight:
+            fill = srgb(1, 1, 1, 1);
+            ink = srgb(0.145, 0.173, 0.204, 1);
+            border = stacked && active ? srgb(0.145, 0.173, 0.204, 0.56)
+                                       : srgb(0.851, 0.878, 0.910, 1);
+            shadowColor = srgb(0.063, 0.094, 0.157, 0.10);
+            inwardStripe = YES;
+            break;
+        case LookMinimalDark:
+            fill = active ? srgb(0.184, 0.208, 0.259, 1) : srgb(0.149, 0.165, 0.200, 1);
+            ink = srgb(0.929, 0.941, 0.957, 1);
+            border = stacked && active ? srgb(0.929, 0.941, 0.957, 0.56)
+                                       : srgb(0.239, 0.263, 0.314, 1);
+            shadowBlur = 8;
+            shadowColor = srgb(0, 0, 0, 0.42);
+            inwardStripe = YES;
+            break;
+        case LookNotebook:
+            fill = active ? srgb(0.906, 0.929, 0.957, 1) : srgb(0.984, 0.973, 0.945, 1);
+            ink = active ? srgb(0.173, 0.310, 0.620, 1) : srgb(0.165, 0.141, 0.125, 1);
+            border = stacked && active ? srgb(0.392, 0.502, 0.706, 1)
+                     : active          ? srgb(0.659, 0.722, 0.816, 1)
+                                       : srgb(0.773, 0.749, 0.706, 1);
+            shadowColor = srgb(0.165, 0.125, 0.078, 0.18);
+            inwardStripe = YES;
+            break;
+    }
+
+    CGPathRef path = createTabPath(ticket, radius, YES, 0);
+    CGContextSaveGState(ctx);
+    applyCSSShadow(ctx, sdx, sdy, shadowBlur, shadowColor);
+    CGContextAddPath(ctx, path);
+    CGContextSetFillColorWithColor(ctx, fill.CGColor);
+    CGContextFillPath(ctx);
+    CGContextRestoreGState(ctx);
+
+    CGContextSaveGState(ctx);
+    CGContextAddPath(ctx, path);
+    CGContextClip(ctx);
+    if (look == LookPlayfulClean) {
+        [self drawCleanSheenInContext:ctx rect:ticket];
+        [self drawCleanHighlightInContext:ctx rect:ticket radius:radius
+                                 topColor:srgb(1, 1, 1, 0.26)
+                              bottomColor:srgb(0, 0, 0, 0.06)];
+    }
+    if (leadingStripe || inwardStripe)
+        [self drawAccentStripeInContext:ctx rect:ticket color:accent leading:leadingStripe];
+    CGContextRestoreGState(ctx);
+    CGPathRelease(path);
+
+    if (border) {
+        CGPathRef borderPath = createTabPath(ticket, radius, NO, borderWidth / 2.0);
+        CGContextSaveGState(ctx);
+        CGContextSetStrokeColorWithColor(ctx, border.CGColor);
+        CGContextSetLineWidth(ctx, borderWidth);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextAddPath(ctx, borderPath);
+        CGContextStrokePath(ctx);
+        CGContextRestoreGState(ctx);
+        CGPathRelease(borderPath);
+    }
+
+    if (stacked && active && (look == LookPlayfulClean || look == LookPlayfulWavy)) {
+        CGFloat inset = look == LookPlayfulWavy ? 3.5 : 1.5;
+        NSColor *outline = srgb(0.125, 0.161, 0.137, look == LookPlayfulWavy ? 0.38 : 0.52);
+        CGPathRef outlinePath = createTabPath(ticket, radius, NO, inset);
+        CGContextSaveGState(ctx);
+        CGContextSetStrokeColorWithColor(ctx, outline.CGColor);
+        CGContextSetLineWidth(ctx, 1.0);
+        CGContextAddPath(ctx, outlinePath);
+        CGContextStrokePath(ctx);
+        CGContextRestoreGState(ctx);
+        CGPathRelease(outlinePath);
+    }
+
+    CGFloat length = [self tabLength];
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.alignment = NSTextAlignmentCenter;
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
     [NSGraphicsContext saveGraphicsState];
-    NSShadow *shadow = [NSShadow new];
-    shadow.shadowOffset = NSMakeSize(-2, -2);
-    shadow.shadowColor = [ink colorWithAlphaComponent:wavy ? 0.64 : 0.22];
-    shadow.shadowBlurRadius = wavy ? 0 : 5;
-    [shadow set];
-    [color setFill];
-    [path fill];
+    NSAffineTransform *turn = [NSAffineTransform transform];
+    [turn translateXBy:NSMidX(ticket) yBy:NSMidY(ticket)];
+    if (!horizontalStrip()) [turn rotateByDegrees:dockEdge == NSMinXEdge ? -90 : 90];
+    if (stacked) [turn scaleBy:1 + [self growth:index]];
+    [turn concat];
+    [tab[@"title"] drawInRect:NSMakeRect(6 - length / 2, -6.5, length - 12, 13)
+               withAttributes:@{
+                   NSFontAttributeName: stripTabFont(),
+                   NSForegroundColorAttributeName: ink,
+                   NSKernAttributeName: look == LookNotebook ? @0.3 : @0.4,
+                   NSParagraphStyleAttributeName: style,
+               }];
     [NSGraphicsContext restoreGraphicsState];
-    if (wavy) {
-        [ink setStroke];
-        path.lineWidth = 1.5;
-        [path stroke];
+}
+
+- (void)drawUtilitiesWithLook:(StripLook)look {
+    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    CGFloat along = endPad + [self toolsStart];
+    NSRect tools = [self rectAt:along length:3 * depth thickness:depth];
+    CGFloat radius = look == LookPlayfulWavy ? 12 : (look == LookNotebook ? 8 : 10);
+    CGFloat sdx = 0, sdy = 0;
+    edgeShadowOffset(NO, &sdx, &sdy);
+
+    NSColor *fill, *ink, *border = nil, *divider, *shadowColor;
+    CGFloat borderWidth = 1.0, shadowBlur = 6;
+    switch (look) {
+        case LookPlayfulClean:
+            fill = srgb(1, 1, 1, 1);
+            ink = srgb(0.125, 0.161, 0.137, 1);
+            divider = srgb(0.125, 0.161, 0.137, 0.08);
+            shadowColor = srgb(0, 0, 0, 0.22);
+            break;
+        case LookPlayfulWavy:
+            fill = srgb(1, 1, 1, 1);
+            ink = srgb(0.125, 0.161, 0.137, 1);
+            border = ink;
+            borderWidth = 1.5;
+            divider = srgb(0.125, 0.161, 0.137, 0.08);
+            shadowBlur = 0;
+            shadowColor = srgb(0.078, 0.094, 0.082, 0.64);
+            break;
+        case LookPaper:
+            fill = srgb(0.980, 0.957, 0.894, 1);
+            ink = srgb(0.188, 0.161, 0.133, 1);
+            border = srgb(0.188, 0.161, 0.133, 0.16);
+            divider = srgb(0.188, 0.161, 0.133, 0.10);
+            shadowColor = srgb(0.094, 0.071, 0.039, 0.20);
+            break;
+        case LookMinimalLight:
+            fill = srgb(1, 1, 1, 1);
+            ink = srgb(0.145, 0.173, 0.204, 1);
+            border = srgb(0.851, 0.878, 0.910, 1);
+            divider = srgb(0.145, 0.173, 0.204, 0.08);
+            shadowColor = srgb(0.063, 0.094, 0.157, 0.09);
+            break;
+        case LookMinimalDark:
+            fill = srgb(0.149, 0.165, 0.200, 1);
+            ink = srgb(0.929, 0.941, 0.957, 1);
+            border = srgb(0.239, 0.263, 0.314, 1);
+            divider = srgb(0.929, 0.941, 0.957, 0.09);
+            shadowBlur = 8;
+            shadowColor = srgb(0, 0, 0, 0.40);
+            break;
+        case LookNotebook:
+            fill = srgb(0.984, 0.973, 0.945, 1);
+            ink = srgb(0.165, 0.141, 0.125, 1);
+            border = srgb(0.773, 0.749, 0.706, 1);
+            divider = srgb(0.165, 0.141, 0.125, 0.10);
+            shadowColor = srgb(0.165, 0.125, 0.078, 0.16);
+            break;
+    }
+
+    CGPathRef path = createTabPath(tools, radius, YES, 0);
+    CGContextSaveGState(ctx);
+    applyCSSShadow(ctx, sdx, sdy, shadowBlur, shadowColor);
+    CGContextAddPath(ctx, path);
+    CGContextSetFillColorWithColor(ctx, fill.CGColor);
+    CGContextFillPath(ctx);
+    CGContextRestoreGState(ctx);
+
+    CGContextSaveGState(ctx);
+    CGContextAddPath(ctx, path);
+    CGContextClip(ctx);
+    if (look == LookPlayfulClean)
+        [self drawCleanHighlightInContext:ctx rect:tools radius:radius
+                                 topColor:srgb(1, 1, 1, 0.70) bottomColor:nil];
+
+    NSArray<NSString *> *fallbacks = @[@"plus", @"magnifyingglass", @"square.grid.2x2"];
+    NSInteger baseSlot = look == LookNotebook ? 3 : 0;
+    NSInteger index = (NSInteger)self.tabs.count;
+    for (NSInteger t = 0; t < 3; t++) {
+        NSRect button = [self rectAt:along + t * depth length:depth thickness:depth];
+        BOOL hovered = self.hovered == index + t;
+        NSColor *tint = (hovered && look == LookNotebook) ? srgb(0.173, 0.310, 0.620, 1) : ink;
+        if (hovered) {
+            CGContextSetFillColorWithColor(ctx, [tint colorWithAlphaComponent:0.07].CGColor);
+            CGContextFillRect(ctx, button);
+        }
+        if (t > 0) {
+            CGContextSetStrokeColorWithColor(ctx, divider.CGColor);
+            CGContextSetLineWidth(ctx, 1.0);
+            CGContextBeginPath(ctx);
+            if (horizontalStrip()) {
+                CGFloat x = NSMinX(button) + 0.5;
+                CGContextMoveToPoint(ctx, x, NSMinY(button));
+                CGContextAddLineToPoint(ctx, x, NSMaxY(button));
+            } else {
+                CGFloat y = NSMinY(button) + 0.5;
+                CGContextMoveToPoint(ctx, NSMinX(button), y);
+                CGContextAddLineToPoint(ctx, NSMaxX(button), y);
+            }
+            CGContextStrokePath(ctx);
+        }
+        NSRect iconRect = NSInsetRect(button, 4.5, 4.5);
+        CGImageRef mask = edgeIconMasks[baseSlot + t];
+        if (mask) {
+            drawIconMask(ctx, mask, iconRect, tint);
+        } else {
+            NSImage *icon = [NSImage imageWithSystemSymbolName:fallbacks[t]
+                                      accessibilityDescription:nil];
+            NSImageSymbolConfiguration *cfg =
+                [NSImageSymbolConfiguration configurationWithHierarchicalColor:tint];
+            icon = [icon imageWithSymbolConfiguration:cfg];
+            [icon drawInRect:iconRect fromRect:NSZeroRect
+                   operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES
+                       hints:nil];
+        }
+    }
+    CGContextRestoreGState(ctx);
+    CGPathRelease(path);
+
+    if (border) {
+        CGPathRef borderPath = createTabPath(tools, radius, NO, borderWidth / 2.0);
+        CGContextSaveGState(ctx);
+        CGContextSetStrokeColorWithColor(ctx, border.CGColor);
+        CGContextSetLineWidth(ctx, borderWidth);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextAddPath(ctx, borderPath);
+        CGContextStrokePath(ctx);
+        CGContextRestoreGState(ctx);
+        CGPathRelease(borderPath);
     }
 }
 
@@ -739,89 +1496,135 @@ static NSColor *tabColor(NSDictionary *tab) {
     return NSMakePoint(dockEdge == NSMinXEdge ? inset : NSWidth(self.bounds) - inset, along);
 }
 
-- (void)drawTag {
-    CGFloat end = horizontalStrip() ? NSWidth(self.bounds) : NSHeight(self.bounds);
+- (NSBezierPath *)tagPathWithLength:(CGFloat)len inwardOffset:(CGFloat)inward
+                        alongOffset:(CGFloat)shift close:(BOOL)close {
+    CGFloat tagDepth = 15.0;
+    CGFloat f = MIN(14.0, len * 0.44);
+    CGFloat a = tagEndPad + shift;
     NSBezierPath *tag = [NSBezierPath bezierPath];
-    [tag moveToPoint:[self tagPoint:0 inset:0]];
-    [tag curveToPoint:[self tagPoint:12 inset:15]
-        controlPoint1:[self tagPoint:6 inset:0] controlPoint2:[self tagPoint:3 inset:15]];
-    [tag lineToPoint:[self tagPoint:end - 12 inset:15]];
-    [tag curveToPoint:[self tagPoint:end inset:0]
-        controlPoint1:[self tagPoint:end - 3 inset:15] controlPoint2:[self tagPoint:end - 6 inset:0]];
-    [NSColor.windowBackgroundColor setFill];
-    [tag fill];
-    [NSColor.separatorColor setStroke];
-    [tag stroke];
+    [tag moveToPoint:[self tagPoint:a inset:inward]];
+    [tag curveToPoint:[self tagPoint:a + f inset:tagDepth + inward]
+        controlPoint1:[self tagPoint:a + f * 0.56 inset:inward]
+        controlPoint2:[self tagPoint:a + f * 0.28 inset:tagDepth + inward]];
+    [tag lineToPoint:[self tagPoint:a + len - f inset:tagDepth + inward]];
+    [tag curveToPoint:[self tagPoint:a + len inset:inward]
+        controlPoint1:[self tagPoint:a + len - f * 0.28 inset:tagDepth + inward]
+        controlPoint2:[self tagPoint:a + len - f * 0.56 inset:inward]];
+    if (close) [tag closePath];
+    return tag;
+}
+
+- (void)drawBarWithLook:(StripLook)look {
+    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+    NSRect rect = [self rectAt:barEndPad + 4 length:36 thickness:9];
+    rect = horizontalStrip() ? NSInsetRect(rect, 0, 3) : NSInsetRect(rect, 3, 0);
+    NSBezierPath *bar = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:1.5 yRadius:1.5];
+    BOOL dark = look == LookMinimalDark;
+    NSColor *fill = dark ? srgb(0.910, 0.925, 0.949, 0.82) : srgb(1, 1, 1, 0.86);
+    NSColor *border = dark ? srgb(0.043, 0.051, 0.071, 0.52) : srgb(0.078, 0.094, 0.122, 0.30);
+    NSColor *shadowColor = srgb(0, 0, 0, dark ? 0.35 : 0.22);
+    CGContextSaveGState(ctx);
+    applyCSSShadow(ctx, 0, 1, dark ? 5 : 4, shadowColor);
+    [fill setFill];
+    [bar fill];
+    CGContextRestoreGState(ctx);
+    bar.lineWidth = 1.0;
+    [border setStroke];
+    [bar stroke];
+}
+
+- (void)drawTagWithLook:(StripLook)look {
     NSInteger count = MAX(1, (NSInteger)self.tabs.count);
+    CGFloat len = count * 10 + 23;
+    NSColor *fill, *border, *shadowRGB;
+    CGFloat borderWidth = 1.0;
+    switch (look) {
+        case LookPlayfulWavy:
+            fill = srgb(1, 1, 1, 1);
+            border = srgb(0.125, 0.161, 0.137, 1);
+            borderWidth = 1.5;
+            shadowRGB = srgb(0.08, 0.09, 0.08, 1);
+            break;
+        case LookPlayfulClean:
+            fill = srgb(1, 1, 1, 1);
+            border = srgb(0.125, 0.161, 0.137, 0.14);
+            shadowRGB = srgb(0, 0, 0, 1);
+            break;
+        case LookPaper:
+            fill = srgb(0.980, 0.957, 0.894, 1);
+            border = srgb(0.188, 0.161, 0.133, 0.20);
+            shadowRGB = srgb(0.094, 0.071, 0.039, 1);
+            break;
+        case LookMinimalDark:
+            fill = srgb(0.149, 0.165, 0.200, 1);
+            border = srgb(0.239, 0.263, 0.314, 1);
+            shadowRGB = srgb(0, 0, 0, 1);
+            break;
+        case LookMinimalLight:
+            fill = srgb(1, 1, 1, 1);
+            border = srgb(0.851, 0.878, 0.910, 1);
+            shadowRGB = srgb(0.063, 0.094, 0.157, 1);
+            break;
+        case LookNotebook:
+            fill = srgb(0.984, 0.973, 0.945, 1);
+            border = srgb(0.773, 0.749, 0.706, 1);
+            shadowRGB = srgb(0.165, 0.125, 0.078, 1);
+            break;
+    }
+
+    CGFloat sign = dockEdge == NSMinYEdge ? -1.0 : 1.0;
+    if (look == LookPlayfulWavy) {
+        [[shadowRGB colorWithAlphaComponent:0.62] setFill];
+        [[self tagPathWithLength:len inwardOffset:2.0 alongOffset:sign * 1.5 close:YES] fill];
+    } else {
+        const CGFloat layers[3] = {1.0, 2.0, 3.5};
+        const CGFloat alphas[3] = {
+            look == LookMinimalDark ? 0.18 : 0.08,
+            look == LookMinimalDark ? 0.11 : 0.05,
+            look == LookMinimalDark ? 0.05 : 0.025,
+        };
+        for (NSInteger i = 0; i < 3; i++) {
+            [[shadowRGB colorWithAlphaComponent:alphas[i]] setFill];
+            [[self tagPathWithLength:len inwardOffset:layers[i]
+                         alongOffset:sign * layers[i] * 0.45 close:YES] fill];
+        }
+    }
+
+    [fill setFill];
+    [[self tagPathWithLength:len inwardOffset:0 alongOffset:0 close:YES] fill];
+
+    NSBezierPath *stroke = [self tagPathWithLength:len inwardOffset:0 alongOffset:0 close:NO];
+    stroke.lineWidth = borderWidth;
+    stroke.lineJoinStyle = NSLineJoinStyleRound;
+    stroke.lineCapStyle = NSLineCapStyleButt;
+    [border setStroke];
+    [stroke stroke];
+
+    NSColor *neutral = srgb(0.533, 0.518, 0.490, 1);
     for (NSInteger i = 0; i < count; i++) {
-        NSPoint center = [self tagPoint:end / 2 + (i - (count - 1) / 2.0) * 10 inset:7.5];
-        NSColor *color = self.tabs.count ? tabColor(self.tabs[i]) : NSColor.secondaryLabelColor;
-        [color setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(center.x - 2.5, center.y - 2.5, 5, 5)] fill];
+        NSPoint center = [self tagPoint:tagEndPad + len / 2.0 + (i - (count - 1) / 2.0) * 10
+                                  inset:7.5];
+        NSColor *dot = self.tabs.count ? colorFromArray(self.tabs[i][@"accent"], neutral) : neutral;
+        [dot setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(center.x - 2.5, center.y - 2.5, 5, 5)]
+            fill];
     }
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-    NSColor *ink = [NSColor colorWithSRGBRed:0.125 green:0.161 blue:0.137 alpha:1];
+    StripLook look = lookFromModel(self.model);
     if (!self.expanded) {
-        if ([self.model[@"tag"] boolValue]) {
-            [self drawTag];
-            return;
-        }
-        NSRect rect = [self rectAt:4 length:36 thickness:9];
-        rect = horizontalStrip() ? NSInsetRect(rect, 0, 3) : NSInsetRect(rect, 3, 0);
-        NSBezierPath *bar = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:1.5 yRadius:1.5];
-        [[NSColor colorWithWhite:1 alpha:0.86] setFill];
-        [bar fill];
-        [[ink colorWithAlphaComponent:0.30] setStroke];
-        [bar stroke];
+        if ([self.model[@"tag"] boolValue])
+            [self drawTagWithLook:look];
+        else
+            [self drawBarWithLook:look];
         return;
     }
-    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
-    style.alignment = NSTextAlignmentCenter;
-    style.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSFont *font = [NSFont fontWithName:@"Inter-SemiBold" size:10] ?:
-                   [NSFont systemFontOfSize:10 weight:NSFontWeightSemibold];
     for (NSNumber *item in self.paintOrder) {
         NSInteger index = item.integerValue;
-        NSDictionary *tab = self.tabs[index];
-        NSRect ticket = [self ticketAt:index];
-        NSColor *fill = tabColor(tab);
-        BOOL stacked = [self.model[@"stacked"] boolValue];
-        if (stacked && [self selectedTab:index])
-            fill = [fill blendedColorWithFraction:0.18 ofColor:ink];
-        [self drawTicket:ticket color:fill ink:ink];
-        CGFloat length = stacked ? stackedLength : classicLength;
-        [NSGraphicsContext saveGraphicsState];
-        NSAffineTransform *turn = [NSAffineTransform transform];
-        [turn translateXBy:NSMidX(ticket) yBy:NSMidY(ticket)];
-        if (!horizontalStrip()) [turn rotateByDegrees:dockEdge == NSMinXEdge ? -90 : 90];
-        if (stacked) [turn scaleBy:1 + [self growth:index]];
-        [turn concat];
-        [tab[@"title"] drawInRect:NSMakeRect(6 - length / 2, -6.5, length - 12, 13)
-                  withAttributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:ink,
-                                   NSKernAttributeName:@0.4, NSParagraphStyleAttributeName:style}];
-        [NSGraphicsContext restoreGraphicsState];
+        [self drawTabAt:index rect:[self ticketAt:index] look:look];
     }
-    CGFloat along = toolsStart(self.model);
-    NSInteger index = self.tabs.count;
-    NSRect tools = [self rectAt:along length:3 * depth thickness:depth];
-    [self drawTicket:tools color:NSColor.whiteColor ink:ink];
-    for (NSString *name in @[@"plus", @"magnifyingglass", @"square.grid.2x2"]) {
-        NSRect button = [self rectAt:along length:depth thickness:depth];
-        if (self.hovered == index) {
-            [[ink colorWithAlphaComponent:0.09] setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(button, 2, 2)
-                                             xRadius:7 yRadius:7] fill];
-        }
-        NSImage *icon = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
-        NSImageSymbolConfiguration *tint = [NSImageSymbolConfiguration configurationWithHierarchicalColor:ink];
-        icon = [icon imageWithSymbolConfiguration:tint];
-        [icon drawInRect:NSInsetRect(button, 4.5, 4.5) fromRect:NSZeroRect
-               operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-        along += depth;
-        index++;
-    }
+    [self drawUtilitiesWithLook:look];
 }
 @end
 
@@ -862,6 +1665,11 @@ void stickies_set_tabs(const uint8_t *bytes, size_t length) {
     dockEdge = [edge isEqual:@"left"] ? NSMinXEdge : [edge isEqual:@"top"] ? NSMaxYEdge :
                [edge isEqual:@"bottom"] ? NSMinYEdge : NSMaxXEdge;
     markerOffset = [model[@"offset"] doubleValue];
+    if (strip.toast && [strip.toast.contentView isKindOfClass:UndoToastView.class]) {
+        UndoToastView *toastView = (UndoToastView *)strip.toast.contentView;
+        toastView.look = lookFromModel(model);
+        toastView.needsDisplay = YES;
+    }
     [strip reveal:strip.expanded];
     if (!panel.isVisible) [panel orderFrontRegardless];
     if (moved && strip.editing)
@@ -1132,6 +1940,12 @@ void stickies_set_note(GtkWindow *note) {
         [panel orderOut:nil];
         panel = nil;
         strip = nil;
+        for (NSInteger i = 0; i < 6; i++) {
+            if (edgeIconMasks[i]) {
+                CGImageRelease(edgeIconMasks[i]);
+                edgeIconMasks[i] = NULL;
+            }
+        }
         return;
     }
     app.note = GTK_WIDGET(note);
@@ -1142,7 +1956,7 @@ void stickies_set_note(GtkWindow *note) {
     g_signal_connect(note, "map", G_CALLBACK(onMap), NULL);
     g_signal_connect_after(note, "unmap", G_CALLBACK(onUnmap), NULL);
     g_signal_connect_after(note, "hide", G_CALLBACK(releaseHiddenSurface), NULL);
-    panel = [[EdgePanel alloc] initWithContentRect:edgeFrame(NO, nil)
+    panel = [[EdgePanel alloc] initWithContentRect:NSMakeRect(0, 0, barWindowThickness, 44 + 2 * barEndPad)
                                        styleMask:NSWindowStyleMaskBorderless
                                          backing:NSBackingStoreBuffered defer:NO];
     panel.level = NSFloatingWindowLevel;
@@ -1152,11 +1966,8 @@ void stickies_set_note(GtkWindow *note) {
     panel.hasShadow = NO;
     panel.acceptsMouseMovedEvents = YES;
     strip = [[StickiesStrip alloc] initWithFrame:panel.contentView.bounds];
-    [strip addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
-        options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
-                NSTrackingActiveAlways | NSTrackingInVisibleRect
-        owner:strip userInfo:nil]];
     panel.contentView = strip;
+    [strip updateTrackingAreas];
     [app installMenu];
 
     GtkWidget *editor = GTK_WIDGET(note);

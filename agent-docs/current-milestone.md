@@ -4,6 +4,14 @@ The active milestone is reliability, Wayland verification, and release finishing
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) tracks remaining roadmap work. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Phase 6B native strip parity
+
+Updated the AppKit edge strip in `examples/macos-prototype/panel.m` to match all six themes (`Playful Clean`, `Playful Wavy`, `Paper`, `Minimal Light`, `Minimal Dark`, `Notebook`) on all four screen edges. Uploaded the six bundled edge utility SVGs (`icons/edge/*.svg` and Notebook's `notebook/icon-*.svg`) from `stickies.gresource` via `ui_assets::edge_icon_alpha` and `stickies_set_icon` as owned `CGImage` alpha masks instead of SF Symbols.
+
+Matched tab corners (`10 pt`, `12 pt` Wavy, `8 pt` Notebook), Playful Clean sheen and inner highlights, Playful Wavy `1.5 pt` outline and edge-directed hard shadow, Paper/Minimal/Notebook `2 pt` stripes (preserving Notebook's colored stripe on active tabs), Stacked active inset outlines without ink blending, utility dividers and full-cell hover, light/dark `Bar` markers, flared `Tag` curves with accent or Notebook palette dots, and the themed `8 pt` Delete Undo toast with fade-out.
+
+Tightened the docked gap reserve to `28 pt` (`depth + 6`), added shadow padding to the transparent `EdgePanel` while scoping tracking and `hitTest:` to the real strip bounds, measured horizontal tabs (`64..90 pt`, frozen while revealed) and clamped vertical tabs on short screens, fixed Stacked hover across the `18 pt` outer end insets, switched `Inter` SemiBold lookup to `NSFontDescriptor`, and aligned `1 pt` strokes on 1× displays. Strip timing and motion (6C), startup and packaging (6D), and Apple Silicon runtime checks (6E) remain pending.
+
 ## Phase 6A macOS sync and shared parity
 
 Created the `macos-parity` branch off `22f8f86` (keeping `codex/macos-prototype` at `73e8686` untouched) and brought over the 14-file `3fb505f..73e8686` macOS delta without reverting phases 1 to 5.

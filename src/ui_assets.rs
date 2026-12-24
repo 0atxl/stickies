@@ -159,6 +159,56 @@ pub fn image(name: &str) -> gtk::DrawingArea {
     image
 }
 
+fn resource_alpha(path: &str, px: i32, stride: usize) -> Option<Vec<u8>> {
+    let pixbuf = match gtk::gdk_pixbuf::Pixbuf::from_resource_at_scale(path, px, px, true) {
+        Ok(pixbuf) => pixbuf,
+        Err(error) => {
+            eprintln!("Warning: could not load icon {path}: {error}");
+            return None;
+        }
+    };
+    let bytes = pixbuf.read_pixel_bytes();
+    let size = px as usize;
+    let width = (pixbuf.width().max(0) as usize).min(size);
+    let height = (pixbuf.height().max(0) as usize).min(size);
+    let channels = pixbuf.n_channels().max(0) as usize;
+    let rowstride = pixbuf.rowstride().max(0) as usize;
+    let ox = (size - width) / 2;
+    let oy = (size - height) / 2;
+    let mut alpha = vec![0u8; stride * size];
+    for y in 0..height {
+        for x in 0..width {
+            let value = if channels >= 4 {
+                bytes
+                    .get(y * rowstride + x * channels + 3)
+                    .copied()
+                    .unwrap_or(0)
+            } else {
+                255
+            };
+            alpha[(oy + y) * stride + (ox + x)] = value;
+        }
+    }
+    Some(alpha)
+}
+
+#[allow(dead_code)]
+pub fn edge_icon_alpha(notebook: bool, name: &str, px: i32) -> Option<Vec<u8>> {
+    let px = px.max(16);
+    let candidate = format!("/dev/stickies/Stickies/notebook/icon-{name}.svg");
+    let path = if notebook && has_resource(&candidate) {
+        candidate
+    } else {
+        let asset = match name {
+            "plus" => "new",
+            "grid" => "notes",
+            _ => "search",
+        };
+        format!("/dev/stickies/Stickies/icons/edge/{asset}.svg")
+    };
+    resource_alpha(&path, px, px as usize)
+}
+
 // None when Cairo rejects the buffer; the caller then skips drawing that icon.
 fn icon_mask(path: &str, px: i32) -> Option<gtk::cairo::ImageSurface> {
     let px = px.max(16);
@@ -174,49 +224,8 @@ fn icon_mask(path: &str, px: i32) -> Option<gtk::cairo::ImageSurface> {
                 return None;
             }
         };
-        let pixbuf = match gtk::gdk_pixbuf::Pixbuf::from_resource_at_scale(path, px, px, true) {
-            Ok(pixbuf) => pixbuf,
-            Err(error) => {
-                eprintln!("Warning: could not load icon {path}: {error}");
-                let mask = match gtk::cairo::ImageSurface::create_for_data(
-                    vec![0u8; stride * px as usize],
-                    gtk::cairo::Format::A8,
-                    px,
-                    px,
-                    stride as i32,
-                ) {
-                    Ok(mask) => mask,
-                    Err(error) => {
-                        eprintln!("Warning: could not create the mask for {path}: {error}");
-                        return None;
-                    }
-                };
-                masks.borrow_mut().insert(key, mask.clone());
-                return Some(mask);
-            }
-        };
-        let bytes = pixbuf.read_pixel_bytes();
-        let size = px as usize;
-        let width = (pixbuf.width().max(0) as usize).min(size);
-        let height = (pixbuf.height().max(0) as usize).min(size);
-        let channels = pixbuf.n_channels().max(0) as usize;
-        let rowstride = pixbuf.rowstride().max(0) as usize;
-        let ox = (size - width) / 2;
-        let oy = (size - height) / 2;
-        let mut alpha = vec![0u8; stride * size];
-        for y in 0..height {
-            for x in 0..width {
-                let value = if channels >= 4 {
-                    bytes
-                        .get(y * rowstride + x * channels + 3)
-                        .copied()
-                        .unwrap_or(0)
-                } else {
-                    255
-                };
-                alpha[(oy + y) * stride + (ox + x)] = value;
-            }
-        }
+        let alpha =
+            resource_alpha(path, px, stride).unwrap_or_else(|| vec![0u8; stride * px as usize]);
         let mask = match gtk::cairo::ImageSurface::create_for_data(
             alpha,
             gtk::cairo::Format::A8,

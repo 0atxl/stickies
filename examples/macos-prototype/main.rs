@@ -58,6 +58,7 @@ unsafe extern "C" {
     fn stickies_login_enabled() -> bool;
     fn stickies_set_login(enabled: bool) -> bool;
     fn stickies_show_undo(id: u64);
+    fn stickies_set_icon(slot: i32, alpha: *const u8, size: i32);
     fn stickies_set_tabs(data: *const u8, length: usize);
     fn stickies_watch_manager(window: *mut gtk::ffi::GtkWindow);
     fn stickies_set_note(window: *mut gtk::ffi::GtkWindow);
@@ -99,6 +100,24 @@ fn apply_motion_preference(reduced_motion: bool) {
 fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error>> {
     adw::init()?;
     gio::resources_register_include!("stickies.gresource")?;
+    #[cfg(target_os = "macos")]
+    for (slot, (notebook, name)) in [
+        (false, "plus"),
+        (false, "search"),
+        (false, "grid"),
+        (true, "plus"),
+        (true, "search"),
+        (true, "grid"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(alpha) = ui_assets::edge_icon_alpha(notebook, name, 26) {
+            unsafe {
+                stickies_set_icon(slot as i32, alpha.as_ptr(), 26);
+            }
+        }
+    }
     let dir = glib::home_dir().join("Library/Application Support/Stickies Prototype");
     std::fs::create_dir_all(&dir)?;
     // Storage::open removes abandoned drafts. Never do that to another live editor.
@@ -418,6 +437,15 @@ impl Notebook {
             Ok(notes) => notes,
             Err(error) => return self.error(error),
         };
+        let theme = match config.theme {
+            config::Theme::Playful if config.clean_playful() => "playful-clean",
+            config::Theme::Playful => "playful-wavy",
+            config::Theme::Paper => "paper",
+            config::Theme::Minimal if appearance::dark(&config) => "minimal-dark",
+            config::Theme::Minimal => "minimal-light",
+            config::Theme::Notebook => "notebook",
+        };
+        let is_notebook = config.theme == config::Theme::Notebook;
         let tabs: Vec<_> = notes
             .iter()
             .map(|note| {
@@ -427,15 +455,24 @@ impl Notebook {
                 } else {
                     title
                 };
+                let (ar, ag, ab) = if is_notebook {
+                    notebook::palette(note.color)
+                } else {
+                    note.color.accent()
+                };
+                let (fr, fg, fb) = note.color.fill();
                 serde_json::json!({
                     "id": note.id.value(),
                     "title": title.chars().take(40).collect::<String>().to_uppercase(),
-                    "color": note.color.fill(),
+                    "fill": [fr, fg, fb],
+                    "accent": [f64::from(ar) / 255.0, f64::from(ag) / 255.0, f64::from(ab) / 255.0],
                 })
             })
             .collect();
         let strip = serde_json::json!({
             "tabs": tabs,
+            "theme": theme,
+            "visible_notes": config.visible_notes,
             "stacked": config.tab_layout == config::TabLayout::Stacked,
             "tag": config.marker_style == config::MarkerStyle::Dots,
             "current": self.current.borrow().as_ref().map_or(0, |e| e.id().value()),
