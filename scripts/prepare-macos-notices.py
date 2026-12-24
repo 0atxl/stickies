@@ -3,12 +3,17 @@
 
 import argparse
 import hashlib
+import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import urllib.request
+import zipfile
 
 
 NOTICE_PREFIXES = (
@@ -47,7 +52,7 @@ def collect_formula_notices(formula_dir):
         else:
             dirs.sort()
         rel_dir = cur_path.relative_to(formula_dir)
-        in_licenses_dir = len(rel_dir.parts) >= 2 and rel_dir.parts[:2] == ("share", "licenses")
+        in_licenses_dir = any(part.lower() in ("licenses", "licences") for part in rel_dir.parts)
         for name in sorted(files):
             file_path = cur_path / name
             if not file_path.is_file() or file_path.is_symlink():
@@ -55,6 +60,76 @@ def collect_formula_notices(formula_dir):
             if in_licenses_dir or name.lower().startswith(NOTICE_PREFIXES):
                 found.append(file_path)
     return found
+
+
+def is_unsafe_archive_path(raw_name):
+    path = PurePosixPath(raw_name)
+    return path.is_absolute() or ".." in path.parts or ":" in raw_name or "\\" in raw_name
+
+
+def is_upstream_notice(path):
+    parts = path.parts
+    if len(parts) == 2 and parts[1].lower().startswith(NOTICE_PREFIXES):
+        return True
+    if len(parts) == 3 and parts[1].lower() in ("licenses", "licences"):
+        return True
+    return False
+
+
+def fetch_upstream_notices(name, version, meta):
+    stable = (meta.get("urls") or {}).get("stable") or {}
+    url = stable.get("url") or ""
+    checksum = stable.get("checksum") or ""
+    if not url or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
+        raise RuntimeError(f"missing Homebrew-verified stable source URL/SHA-256 for {name} {version}")
+    with urllib.request.urlopen(url, timeout=60) as response:
+        data = response.read()
+    actual = hashlib.sha256(data).hexdigest()
+    if actual.lower() != checksum.lower():
+        raise RuntimeError(
+            f"SHA-256 mismatch for {name} {version} ({url}): expected {checksum}, got {actual}"
+        )
+    items = []
+    if url.lower().endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                    continue
+                path = PurePosixPath(info.filename)
+                if not is_upstream_notice(path):
+                    continue
+                if is_unsafe_archive_path(info.filename):
+                    raise RuntimeError(f"unsafe archive path in {url}: {info.filename}")
+                rel = PurePosixPath(*path.parts[1:]).as_posix()
+                items.append((rel, archive.read(info)))
+    else:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
+            for member in archive:
+                if not member.isfile():
+                    continue
+                path = PurePosixPath(member.name)
+                if not is_upstream_notice(path):
+                    continue
+                if is_unsafe_archive_path(member.name):
+                    raise RuntimeError(f"unsafe archive path in {url}: {member.name}")
+                extracted = archive.extractfile(member)
+                if extracted is None:
+                    continue
+                rel = PurePosixPath(*path.parts[1:]).as_posix()
+                items.append((rel, extracted.read()))
+    if not items:
+        raise RuntimeError(f"no original notice files found in upstream archive {url}")
+    items.sort(key=lambda pair: pair[0])
+    provenance = (
+        f"Formula: {name} {version}\n"
+        f"Upstream source URL: {url}\n"
+        f"Verified SHA-256: {actual}\n"
+        "Original notice files were extracted directly from the Homebrew-verified upstream source archive.\n"
+    ).encode("utf-8")
+    items.append(("PROVENANCE.txt", provenance))
+    return items
 
 
 def main():
@@ -122,19 +197,32 @@ def main():
     native_inventory = []
     for name, version in sorted_keys:
         formula_dir = formulas[(name, version)]
-        notices = collect_formula_notices(formula_dir)
-        if not notices:
-            missing_native.append(f"{name} {version} ({formula_dir})")
-            continue
-        dest_dir = licenses_root / f"{name}-{version}"
-        for notice in notices:
-            rel = notice.relative_to(formula_dir)
-            dest = dest_dir / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            data = notice.read_bytes()
-            dest.write_bytes(data)
-            record_notice(f"native/{name}-{version}/{rel.as_posix()}", data)
         meta = brew_info.get(name, {})
+        notices = collect_formula_notices(formula_dir)
+        dest_dir = licenses_root / f"{name}-{version}"
+        if notices:
+            for notice in notices:
+                rel = notice.relative_to(formula_dir)
+                dest = dest_dir / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                data = notice.read_bytes()
+                dest.write_bytes(data)
+                record_notice(f"native/{name}-{version}/{rel.as_posix()}", data)
+        else:
+            try:
+                upstream_items = fetch_upstream_notices(name, version, meta)
+            except Exception as exc:
+                missing_native.append(f"{name} {version} ({formula_dir}): {exc}")
+                continue
+            for rel_posix, data in upstream_items:
+                dest = dest_dir / rel_posix
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+                record_notice(f"native/{name}-{version}/{rel_posix}", data)
+            print(
+                f"Fetched {len(upstream_items) - 1} verified upstream notice files "
+                f"for {name} {version}."
+            )
         license_expr = meta.get("license") or "unknown"
         homepage = meta.get("homepage") or ""
         stable_url = (meta.get("urls") or {}).get("stable", {}).get("url") or ""
