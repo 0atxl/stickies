@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <QuartzCore/QuartzCore.h>
 #import <ServiceManagement/ServiceManagement.h>
 #include <stdbool.h>
 #include <math.h>
@@ -586,8 +587,11 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
             dragFrame = event.window.frame;
             dragOrigin = [event.window convertPointToScreen:event.locationInWindow];
         }
-        if (dragging || GTK_IS_LIST_BOX_ROW(target))
-            [event.window makeKeyAndOrderFront:nil];
+        if ((!self.active || !event.window.isKeyWindow) &&
+            !gtk_widget_has_css_class(target, "prototype-close")) {
+            [self rememberFrontmostApp];
+            [self focusEditorWindow:event.window];
+        }
         return nil;
     }
     if (gridPressed && event.type == NSEventTypeLeftMouseUp) {
@@ -605,6 +609,7 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
                 saveFrame(GTK_WIDGET(gtk_widget_get_root(pressed)), NULL);
         } else if (controlAt(self.note, event) == pressed)
             g_idle_add_full(G_PRIORITY_DEFAULT, clickControl, g_object_ref(pressed), g_object_unref);
+        dragging = NO;
         g_clear_object(&pressed);
         return nil;
     }
@@ -670,9 +675,22 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
                                        accessibilityDescription:@"Stickies"];
     statusItem.button.toolTip = @"Stickies";
     statusItem.menu = menu;
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(applicationResignedActive:)
+                                               name:NSApplicationDidResignActiveNotification
+                                             object:self];
+}
+
+- (void)applicationResignedActive:(NSNotification *)notification {
+    g_clear_object(&pressed);
+    dragging = NO;
+    gridPressed = NO;
 }
 
 - (void)removeMenu {
+    [NSNotificationCenter.defaultCenter removeObserver:self
+                                                  name:NSApplicationDidResignActiveNotification
+                                                object:self];
     [NSAppleEventManager.sharedAppleEventManager removeEventHandlerForEventClass:kCoreEventClass
         andEventID:kAEQuitApplication];
     if (hotKey) UnregisterEventHotKey(hotKey);
@@ -683,6 +701,8 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
 
 - (void)setNote:(GtkWidget *)note {
     g_clear_object(&pressed);
+    dragging = NO;
+    gridPressed = NO;
     _note = note;
 }
 
@@ -725,6 +745,21 @@ void stickies_prepare(int minWidth, int minHeight, int maxWidth, int maxHeight) 
 @interface StickiesStrip : NSView
 @property(nonatomic, copy) NSDictionary *model;
 @property(nonatomic) BOOL expanded;
+@property(nonatomic) BOOL targetExpanded;
+@property(nonatomic) CGFloat stripProgress;
+@property(nonatomic) BOOL stripAnimating;
+@property(nonatomic) CGFloat animFrom;
+@property(nonatomic) CGFloat animTo;
+@property(nonatomic) CFTimeInterval animStart;
+@property(nonatomic) CFTimeInterval animDuration;
+@property(nonatomic) CFTimeInterval lastTick;
+@property(nonatomic, strong) CADisplayLink *displayLink;
+@property(nonatomic, strong) NSMutableArray<NSNumber *> *hoverValues;
+@property(nonatomic) NSInteger frontTab;
+@property(nonatomic, strong) NSTimer *revealTimer;
+@property(nonatomic, strong) NSTimer *hideTimer;
+@property(nonatomic) BOOL deferredHide;
+@property(nonatomic) BOOL suppressRevealUntilSettled;
 @property(nonatomic) NSInteger hovered;
 @property(nonatomic) CGFloat hoverPosition;
 @property(nonatomic) CGFloat cachedHorizWidth;
@@ -739,9 +774,14 @@ void stickies_prepare(int minWidth, int minHeight, int maxWidth, int maxHeight) 
 - (CGFloat)toolsStart;
 - (CGFloat)currentEndPad;
 - (NSRect)targetFrameForExpanded:(BOOL)expanded;
+- (BOOL)pointerInHitRect;
+- (void)syncHoverCount;
 - (void)hideUndo;
 - (void)showUndo:(uint64_t)noteID;
 - (void)reveal:(BOOL)expanded;
+- (void)collapseWithSuppress:(BOOL)suppress;
+- (void)scheduleHide;
+- (void)invalidateMotion;
 - (void)activateItem:(NSInteger)item;
 @end
 
@@ -786,6 +826,16 @@ static gboolean runCommand(gpointer data) {
 }
 
 @implementation StickiesStrip
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        _hovered = -1;
+        _hoverPosition = NAN;
+        _frontTab = -1;
+        _hoverValues = [NSMutableArray array];
+    }
+    return self;
+}
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (BOOL)acceptsFirstResponder { return NO; }
@@ -793,6 +843,61 @@ static gboolean runCommand(gpointer data) {
 - (BOOL)editing {
     StickiesApplication *app = (StickiesApplication *)NSApp;
     return !app.preparing && app.note && gtk_widget_get_mapped(app.note);
+}
+- (BOOL)motionEnabled {
+    return [self.model[@"motion"] boolValue] &&
+           !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+- (void)cancelTimers {
+    [self.revealTimer invalidate];
+    self.revealTimer = nil;
+    [self.hideTimer invalidate];
+    self.hideTimer = nil;
+    self.deferredHide = NO;
+}
+- (void)stopDisplayLink {
+    if (self.displayLink) {
+        [self.displayLink invalidate];
+        self.displayLink = nil;
+    }
+}
+- (void)ensureDisplayLink {
+    if (self.displayLink) return;
+    self.lastTick = CACurrentMediaTime();
+    CADisplayLink *link = [self displayLinkWithTarget:self selector:@selector(stepMotion:)];
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    self.displayLink = link;
+}
+- (void)invalidateMotion {
+    [self cancelTimers];
+    [self stopDisplayLink];
+    self.stripAnimating = NO;
+    self.suppressRevealUntilSettled = NO;
+}
+- (void)syncHoverCount {
+    if (!self.hoverValues) self.hoverValues = [NSMutableArray array];
+    NSUInteger count = self.tabs.count;
+    while (self.hoverValues.count < count) [self.hoverValues addObject:@0.0];
+    if (self.hoverValues.count > count)
+        [self.hoverValues removeObjectsInRange:NSMakeRange(count, self.hoverValues.count - count)];
+    if (self.frontTab >= (NSInteger)count) self.frontTab = -1;
+}
+- (CGFloat)hoverValueAt:(NSInteger)i {
+    if (i < 0 || i >= (NSInteger)self.hoverValues.count) return 0.0;
+    return self.hoverValues[i].doubleValue;
+}
+- (CGFloat)hoverTargetForIndex:(NSInteger)i {
+    if (!self.expanded || !self.targetExpanded) return 0.0;
+    if (![self.model[@"stacked"] boolValue]) return i == self.hovered ? 1.0 : 0.0;
+    if (!isfinite(self.hoverPosition)) return 0.0;
+    CGFloat distance = MIN(1.0, fabs(i - self.hoverPosition) / 1.5);
+    return 0.5 * (1.0 + cos(M_PI * distance));
+}
+- (BOOL)pointerInHitRect {
+    if (!self.window) return NO;
+    NSPoint local = [self convertPoint:[self.window convertPointFromScreen:NSEvent.mouseLocation]
+                              fromView:nil];
+    return NSPointInRect(local, [self stripHitRect]);
 }
 
 - (CGFloat)currentEndPad {
@@ -992,25 +1097,184 @@ static gboolean runCommand(gpointer data) {
     }];
 }
 
-- (void)reveal:(BOOL)expanded {
-    BOOL opening = expanded && !self.expanded;
-    if (!expanded) self.cachedHorizWidth = 0;
-    self.expanded = expanded;
+- (void)finishCollapseSettled {
+    self.stripAnimating = NO;
+    self.stripProgress = 0.0;
+    self.expanded = NO;
+    self.targetExpanded = NO;
+    self.cachedHorizWidth = 0;
     self.hovered = -1;
     self.hoverPosition = NAN;
-    NSRect frame = [self targetFrameForExpanded:expanded];
+    self.frontTab = -1;
+    for (NSUInteger i = 0; i < self.hoverValues.count; i++) self.hoverValues[i] = @0.0;
+    self.suppressRevealUntilSettled = NO;
+    [self stopDisplayLink];
+    NSRect frame = [self targetFrameForExpanded:NO];
     if (!NSEqualRects(frame, self.window.frame)) [self.window setFrame:frame display:YES];
     [self updateTrackingAreas];
     [self positionUndo];
-    if (opening && [self.model[@"motion"] boolValue] &&
-        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-        self.alphaValue = 0.35;
-        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-            context.duration = 0.12;
-            [[self animator] setAlphaValue:1.0];
-        } completionHandler:nil];
+    self.needsDisplay = YES;
+}
+
+- (void)finishStripMotion {
+    self.stripAnimating = NO;
+    if (self.targetExpanded) {
+        self.stripProgress = 1.0;
+        if (self.deferredHide) {
+            self.deferredHide = NO;
+            if (!self.editing && ![self pointerInHitRect]) [self armHideTimer];
+        }
+    } else {
+        [self finishCollapseSettled];
+    }
+}
+
+- (void)stepMotion:(CADisplayLink *)link {
+    CFTimeInterval now = CACurrentMediaTime();
+    CFTimeInterval dt = MIN(0.05, MAX(0.0, now - self.lastTick));
+    self.lastTick = now;
+    if (self.stripAnimating) {
+        CGFloat t = self.animDuration > 0 ? MIN(1.0, (now - self.animStart) / self.animDuration)
+                                          : 1.0;
+        CGFloat eased = 1.0 - pow(1.0 - t, 3.0);
+        self.stripProgress = self.animFrom + (self.animTo - self.animFrom) * eased;
+        if (t >= 1.0) [self finishStripMotion];
+    }
+    if (self.expanded && self.tabs.count > 0) {
+        [self syncHoverCount];
+        BOOL hoverActive = NO;
+        BOOL anyNonZero = NO;
+        BOOL motion = [self motionEnabled];
+        CGFloat remaining = exp(-dt * log(10.0) * 2.0 / 0.12);
+        for (NSInteger i = 0; i < (NSInteger)self.tabs.count; i++) {
+            CGFloat target = [self hoverTargetForIndex:i];
+            CGFloat cur = self.hoverValues[i].doubleValue;
+            CGFloat next = motion ? (target + (cur - target) * remaining) : target;
+            if (fabs(next - target) < 0.001) {
+                next = target;
+            } else {
+                hoverActive = YES;
+            }
+            if (next > 0.0) anyNonZero = YES;
+            self.hoverValues[i] = @(next);
+        }
+        if (!isfinite(self.hoverPosition) && !anyNonZero) self.frontTab = -1;
+        if (!self.stripAnimating && !hoverActive) [self stopDisplayLink];
+    } else if (!self.stripAnimating) {
+        [self stopDisplayLink];
     }
     self.needsDisplay = YES;
+}
+
+- (void)scheduleReveal {
+    if (self.suppressRevealUntilSettled || ![self.model[@"hover"] boolValue]) return;
+    [self cancelTimers];
+    if (self.stripAnimating && !self.targetExpanded) {
+        [self reveal:YES];
+        return;
+    }
+    if (self.expanded && self.targetExpanded) return;
+    __weak StickiesStrip *weakSelf = self;
+    self.revealTimer = [NSTimer scheduledTimerWithTimeInterval:0.14 repeats:NO
+                                                         block:^(NSTimer *timer) {
+        StickiesStrip *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.revealTimer = nil;
+        if (!strongSelf.suppressRevealUntilSettled &&
+            [strongSelf.model[@"hover"] boolValue] &&
+            !strongSelf.expanded &&
+            [strongSelf pointerInHitRect])
+            [strongSelf reveal:YES];
+    }];
+}
+
+- (void)armHideTimer {
+    [self.hideTimer invalidate];
+    __weak StickiesStrip *weakSelf = self;
+    self.hideTimer = [NSTimer scheduledTimerWithTimeInterval:0.35 repeats:NO
+                                                       block:^(NSTimer *timer) {
+        StickiesStrip *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.hideTimer = nil;
+        if (strongSelf.expanded && !strongSelf.editing && ![strongSelf pointerInHitRect])
+            [strongSelf collapseWithSuppress:NO];
+    }];
+}
+
+- (void)scheduleHide {
+    if (!self.expanded || self.editing) return;
+    [self.revealTimer invalidate];
+    self.revealTimer = nil;
+    if (self.stripAnimating && self.targetExpanded) {
+        self.deferredHide = YES;
+        return;
+    }
+    [self armHideTimer];
+}
+
+- (void)setExpandedState:(BOOL)expanded suppress:(BOOL)suppress {
+    [self syncHoverCount];
+    if (expanded) {
+        [self cancelTimers];
+        self.suppressRevealUntilSettled = NO;
+    }
+    BOOL wasExpanded = self.expanded;
+    self.targetExpanded = expanded;
+    if (expanded) {
+        self.expanded = YES;
+        NSRect frame = [self targetFrameForExpanded:YES];
+        if (!NSEqualRects(frame, self.window.frame)) [self.window setFrame:frame display:YES];
+        [self updateTrackingAreas];
+        [self positionUndo];
+        if ([self motionEnabled] &&
+            (!wasExpanded || self.stripAnimating || self.stripProgress < 1.0)) {
+            self.animFrom = self.stripProgress;
+            self.animTo = 1.0;
+            self.animStart = CACurrentMediaTime();
+            self.animDuration = 0.16;
+            self.stripAnimating = YES;
+            [self ensureDisplayLink];
+        } else {
+            self.stripAnimating = NO;
+            self.stripProgress = 1.0;
+            [self stopDisplayLink];
+        }
+    } else {
+        self.hovered = -1;
+        self.hoverPosition = NAN;
+        if ([self motionEnabled] &&
+            (wasExpanded || self.stripAnimating || self.stripProgress > 0.0)) {
+            self.expanded = YES;
+            self.animFrom = self.stripProgress;
+            self.animTo = 0.0;
+            self.animStart = CACurrentMediaTime();
+            self.animDuration = 0.11;
+            self.stripAnimating = YES;
+            [self ensureDisplayLink];
+        } else {
+            [self finishCollapseSettled];
+            return;
+        }
+    }
+    self.needsDisplay = YES;
+}
+
+- (void)reveal:(BOOL)expanded {
+    if (expanded)
+        [self setExpandedState:YES suppress:NO];
+    else
+        [self collapseWithSuppress:NO];
+}
+
+- (void)collapseWithSuppress:(BOOL)suppress {
+    [self cancelTimers];
+    // Already collapsed and settled: never leave hover reveal stuck off.
+    if (!self.expanded && !self.stripAnimating && self.stripProgress <= 0.0) {
+        self.suppressRevealUntilSettled = NO;
+        return;
+    }
+    self.suppressRevealUntilSettled = suppress;
+    [self setExpandedState:NO suppress:suppress];
 }
 
 // The strip view is flipped. Its local y grows down, unlike screen coordinates.
@@ -1029,15 +1293,13 @@ static gboolean runCommand(gpointer data) {
 
 // Resting centers drive the zoom, so growing a tab cannot move its own target.
 - (CGFloat)growth:(NSInteger)i {
-    if (!isfinite(self.hoverPosition)) return 0;
-    CGFloat distance = MIN(1.0, fabs(i - self.hoverPosition) / 1.5);
-    return 0.12 * (1 + cos(M_PI * distance));
+    return 0.24 * [self hoverValueAt:i];
 }
 
 - (NSRect)ticketAt:(NSInteger)i {
     CGFloat len = [self tabLength];
     if (![self.model[@"stacked"] boolValue]) {
-        CGFloat pull = [self selectedTab:i] || i == self.hovered ? 4 : 0;
+        CGFloat pull = [self selectedTab:i] ? 4.0 : 4.0 * [self hoverValueAt:i];
         CGFloat pitch = len + classicGap;
         return [self rectAt:endPad + classicInset + i * pitch length:len thickness:depth + pull];
     }
@@ -1055,7 +1317,7 @@ static gboolean runCommand(gpointer data) {
     NSMutableArray *order = [NSMutableArray array];
     NSInteger first = 0, last = (NSInteger)self.tabs.count - 1;
     while (first <= last) {
-        if (isfinite(self.hoverPosition) && self.hoverPosition - first < last - self.hoverPosition)
+        if (self.frontTab >= 0 && labs(self.frontTab - first) < labs(last - self.frontTab))
             [order addObject:@(last--)];
         else
             [order addObject:@(first++)];
@@ -1095,10 +1357,14 @@ static gboolean runCommand(gpointer data) {
 
 - (void)mouseEntered:(NSEvent *)event {
     if (!self.editing) [(StickiesApplication *)NSApp rememberFrontmostApp];
-    if (!self.expanded && [self.model[@"hover"] boolValue]) [self reveal:YES];
+    [self.hideTimer invalidate];
+    self.hideTimer = nil;
+    self.deferredHide = NO;
+    if (!self.expanded || !self.targetExpanded) [self scheduleReveal];
 }
 - (void)mouseMoved:(NSEvent *)event {
-    if (!self.expanded) return;
+    if (!self.expanded || !self.targetExpanded) return;
+    [self syncHoverCount];
     BOOL stacked = [self.model[@"stacked"] boolValue];
     if (stacked) {
         NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
@@ -1111,25 +1377,45 @@ static gboolean runCommand(gpointer data) {
         self.hoverPosition = (count && along >= 0 && along < tabEnd)
                                  ? MAX(0, MIN(count - 1, pos))
                                  : NAN;
+        if (isfinite(self.hoverPosition))
+            self.frontTab = (NSInteger)llround(self.hoverPosition);
     }
     NSInteger item = [self itemAt:event];
-    if (stacked || self.hovered != item) {
-        self.hovered = item;
-        self.needsDisplay = YES;
+    if (!stacked && item >= 0 && item < (NSInteger)self.tabs.count) self.frontTab = item;
+    BOOL changed = stacked || self.hovered != item;
+    self.hovered = item;
+    if ([self motionEnabled]) {
+        if (changed && self.tabs.count > 0) [self ensureDisplayLink];
+    } else {
+        for (NSInteger i = 0; i < (NSInteger)self.tabs.count; i++)
+            self.hoverValues[i] = @([self hoverTargetForIndex:i]);
+        if (!isfinite(self.hoverPosition) &&
+            !(self.hovered >= 0 && self.hovered < (NSInteger)self.tabs.count))
+            self.frontTab = -1;
     }
+    if (changed) self.needsDisplay = YES;
 }
 - (void)mouseExited:(NSEvent *)event {
-    NSPoint local = [self convertPoint:[self.window convertPointFromScreen:NSEvent.mouseLocation]
-                              fromView:nil];
-    if (NSPointInRect(local, [self stripHitRect])) return;
+    if ([self pointerInHitRect]) return;
+    [self.revealTimer invalidate];
+    self.revealTimer = nil;
     self.hovered = -1;
     self.hoverPosition = NAN;
-    if (self.expanded && !self.editing) [self reveal:NO];
+    if (self.expanded) {
+        if ([self motionEnabled]) {
+            if (self.tabs.count > 0) [self ensureDisplayLink];
+        } else {
+            for (NSUInteger i = 0; i < self.hoverValues.count; i++) self.hoverValues[i] = @0.0;
+            self.frontTab = -1;
+        }
+        if (!self.editing) [self scheduleHide];
+    }
     self.needsDisplay = YES;
 }
 
 - (void)mouseDown:(NSEvent *)event {
-    if (!self.expanded) {
+    if (!self.expanded || !self.targetExpanded) {
+        [self cancelTimers];
         [self reveal:YES];
         return;
     }
@@ -1496,11 +1782,22 @@ static gboolean runCommand(gpointer data) {
     return NSMakePoint(dockEdge == NSMinXEdge ? inset : NSWidth(self.bounds) - inset, along);
 }
 
-- (NSBezierPath *)tagPathWithLength:(CGFloat)len inwardOffset:(CGFloat)inward
-                        alongOffset:(CGFloat)shift close:(BOOL)close {
+- (CGFloat)markerAlongInExpanded {
+    NSScreen *screenObj = NSScreen.screens.firstObject ?: NSScreen.mainScreen;
+    NSRect screen = screenObj ? screenObj.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    CGFloat span = horizontalStrip() ? NSWidth(screen) : NSHeight(screen);
+    CGFloat collapsedLen = [self contentLengthForExpanded:NO];
+    CGFloat expandedLen = [self contentLengthForExpanded:YES];
+    CGFloat collapsedStart = 18 + floor(MAX(0, span - collapsedLen - 36) * markerOffset);
+    CGFloat expandedStart = 18 + floor(MAX(0, span - expandedLen - 36) * markerOffset);
+    return collapsedStart - (expandedStart - endPad);
+}
+
+- (NSBezierPath *)tagPathWithLength:(CGFloat)len atAlong:(CGFloat)baseAlong
+                       inwardOffset:(CGFloat)inward alongOffset:(CGFloat)shift close:(BOOL)close {
     CGFloat tagDepth = 15.0;
     CGFloat f = MIN(14.0, len * 0.44);
-    CGFloat a = tagEndPad + shift;
+    CGFloat a = baseAlong + shift;
     NSBezierPath *tag = [NSBezierPath bezierPath];
     [tag moveToPoint:[self tagPoint:a inset:inward]];
     [tag curveToPoint:[self tagPoint:a + f inset:tagDepth + inward]
@@ -1514,9 +1811,9 @@ static gboolean runCommand(gpointer data) {
     return tag;
 }
 
-- (void)drawBarWithLook:(StripLook)look {
+- (void)drawBarWithLook:(StripLook)look atAlong:(CGFloat)baseAlong {
     CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
-    NSRect rect = [self rectAt:barEndPad + 4 length:36 thickness:9];
+    NSRect rect = [self rectAt:baseAlong + 4 length:36 thickness:9];
     rect = horizontalStrip() ? NSInsetRect(rect, 0, 3) : NSInsetRect(rect, 3, 0);
     NSBezierPath *bar = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:1.5 yRadius:1.5];
     BOOL dark = look == LookMinimalDark;
@@ -1533,7 +1830,7 @@ static gboolean runCommand(gpointer data) {
     [bar stroke];
 }
 
-- (void)drawTagWithLook:(StripLook)look {
+- (void)drawTagWithLook:(StripLook)look atAlong:(CGFloat)baseAlong {
     NSInteger count = MAX(1, (NSInteger)self.tabs.count);
     CGFloat len = count * 10 + 23;
     NSColor *fill, *border, *shadowRGB;
@@ -1575,7 +1872,8 @@ static gboolean runCommand(gpointer data) {
     CGFloat sign = dockEdge == NSMinYEdge ? -1.0 : 1.0;
     if (look == LookPlayfulWavy) {
         [[shadowRGB colorWithAlphaComponent:0.62] setFill];
-        [[self tagPathWithLength:len inwardOffset:2.0 alongOffset:sign * 1.5 close:YES] fill];
+        [[self tagPathWithLength:len atAlong:baseAlong inwardOffset:2.0
+                     alongOffset:sign * 1.5 close:YES] fill];
     } else {
         const CGFloat layers[3] = {1.0, 2.0, 3.5};
         const CGFloat alphas[3] = {
@@ -1585,15 +1883,16 @@ static gboolean runCommand(gpointer data) {
         };
         for (NSInteger i = 0; i < 3; i++) {
             [[shadowRGB colorWithAlphaComponent:alphas[i]] setFill];
-            [[self tagPathWithLength:len inwardOffset:layers[i]
+            [[self tagPathWithLength:len atAlong:baseAlong inwardOffset:layers[i]
                          alongOffset:sign * layers[i] * 0.45 close:YES] fill];
         }
     }
 
     [fill setFill];
-    [[self tagPathWithLength:len inwardOffset:0 alongOffset:0 close:YES] fill];
+    [[self tagPathWithLength:len atAlong:baseAlong inwardOffset:0 alongOffset:0 close:YES] fill];
 
-    NSBezierPath *stroke = [self tagPathWithLength:len inwardOffset:0 alongOffset:0 close:NO];
+    NSBezierPath *stroke = [self tagPathWithLength:len atAlong:baseAlong inwardOffset:0
+                                       alongOffset:0 close:NO];
     stroke.lineWidth = borderWidth;
     stroke.lineJoinStyle = NSLineJoinStyleRound;
     stroke.lineCapStyle = NSLineCapStyleButt;
@@ -1602,7 +1901,7 @@ static gboolean runCommand(gpointer data) {
 
     NSColor *neutral = srgb(0.533, 0.518, 0.490, 1);
     for (NSInteger i = 0; i < count; i++) {
-        NSPoint center = [self tagPoint:tagEndPad + len / 2.0 + (i - (count - 1) / 2.0) * 10
+        NSPoint center = [self tagPoint:baseAlong + len / 2.0 + (i - (count - 1) / 2.0) * 10
                                   inset:7.5];
         NSColor *dot = self.tabs.count ? colorFromArray(self.tabs[i][@"accent"], neutral) : neutral;
         [dot setFill];
@@ -1612,19 +1911,53 @@ static gboolean runCommand(gpointer data) {
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
+    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
     StripLook look = lookFromModel(self.model);
+    BOOL isTag = [self.model[@"tag"] boolValue];
     if (!self.expanded) {
-        if ([self.model[@"tag"] boolValue])
-            [self drawTagWithLook:look];
+        if (isTag)
+            [self drawTagWithLook:look atAlong:tagEndPad];
         else
-            [self drawBarWithLook:look];
+            [self drawBarWithLook:look atAlong:barEndPad];
         return;
     }
-    for (NSNumber *item in self.paintOrder) {
-        NSInteger index = item.integerValue;
-        [self drawTabAt:index rect:[self ticketAt:index] look:look];
+    CGFloat p = MAX(0.0, MIN(1.0, self.stripProgress));
+    if (p < 1.0) {
+        CGFloat markerAlong = [self markerAlongInExpanded];
+        CGContextSaveGState(ctx);
+        CGContextSetAlpha(ctx, 1.0 - p);
+        CGContextBeginTransparencyLayer(ctx, NULL);
+        if (isTag)
+            [self drawTagWithLook:look atAlong:markerAlong];
+        else
+            [self drawBarWithLook:look atAlong:markerAlong];
+        CGContextEndTransparencyLayer(ctx);
+        CGContextRestoreGState(ctx);
     }
-    [self drawUtilitiesWithLook:look];
+    if (p > 0.0) {
+        BOOL fading = p < 1.0;
+        if (fading) {
+            CGFloat slide = depth * (1.0 - p);
+            CGContextSaveGState(ctx);
+            CGContextSetAlpha(ctx, p);
+            CGContextBeginTransparencyLayer(ctx, NULL);
+            switch (dockEdge) {
+                case NSMaxXEdge: CGContextTranslateCTM(ctx, slide, 0); break;
+                case NSMinXEdge: CGContextTranslateCTM(ctx, -slide, 0); break;
+                case NSMaxYEdge: CGContextTranslateCTM(ctx, 0, -slide); break;
+                case NSMinYEdge: CGContextTranslateCTM(ctx, 0, slide); break;
+            }
+        }
+        for (NSNumber *item in self.paintOrder) {
+            NSInteger index = item.integerValue;
+            [self drawTabAt:index rect:[self ticketAt:index] look:look];
+        }
+        [self drawUtilitiesWithLook:look];
+        if (fading) {
+            CGContextEndTransparencyLayer(ctx);
+            CGContextRestoreGState(ctx);
+        }
+    }
 }
 @end
 
@@ -1642,10 +1975,15 @@ static BOOL queueGridPress(NSEvent *event) {
     return YES;
 }
 
+void stickies_collapse_strip(bool suppress) {
+    if (!strip) return;
+    [strip collapseWithSuppress:suppress];
+}
+
 void stickies_focus_window(GtkWindow *window) {
     StickiesApplication *app = (StickiesApplication *)NSApp;
-    if (GTK_WIDGET(window) != app.note && !strip.editing)
-        [strip reveal:NO];
+    if (strip && GTK_WIDGET(window) != app.note && !strip.editing)
+        [strip collapseWithSuppress:YES];
     [app focusEditorWindow:nativeWindow(GTK_WIDGET(window))];
 }
 
@@ -1656,8 +1994,11 @@ void stickies_show_undo(uint64_t noteID) {
 }
 
 void stickies_set_tabs(const uint8_t *bytes, size_t length) {
+    if (!bytes || length == 0 || !strip) return;
     NSData *data = [NSData dataWithBytes:bytes length:length];
-    NSDictionary *model = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![parsed isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *model = parsed;
     NSString *edge = model[@"edge"];
     BOOL moved = ![strip.model[@"edge"] isEqual:edge] ||
                  ![strip.model[@"offset"] isEqual:model[@"offset"]];
@@ -1665,12 +2006,18 @@ void stickies_set_tabs(const uint8_t *bytes, size_t length) {
     dockEdge = [edge isEqual:@"left"] ? NSMinXEdge : [edge isEqual:@"top"] ? NSMaxYEdge :
                [edge isEqual:@"bottom"] ? NSMinYEdge : NSMaxXEdge;
     markerOffset = [model[@"offset"] doubleValue];
+    if (moved) strip.cachedHorizWidth = 0;
+    [strip syncHoverCount];
     if (strip.toast && [strip.toast.contentView isKindOfClass:UndoToastView.class]) {
         UndoToastView *toastView = (UndoToastView *)strip.toast.contentView;
         toastView.look = lookFromModel(model);
         toastView.needsDisplay = YES;
     }
-    [strip reveal:strip.expanded];
+    NSRect frame = [strip targetFrameForExpanded:strip.expanded];
+    if (!NSEqualRects(frame, strip.window.frame)) [strip.window setFrame:frame display:YES];
+    [strip updateTrackingAreas];
+    [strip positionUndo];
+    strip.needsDisplay = YES;
     if (!panel.isVisible) [panel orderFrontRegardless];
     if (moved && strip.editing)
         positionWindow(((StickiesApplication *)NSApp).note, NULL, NULL);
@@ -1701,7 +2048,7 @@ static void saveFrame(GtkWidget *widget, gpointer data) {
     if (!window || NSIsEmptyRect(window.frame) || [window isMiniaturized]) return;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setObject:NSStringFromRect(window.frame) forKey:key];
-    if (widget == app.note && strip.model)
+    if (widget == app.note && strip.model[@"edge"])
         [defaults setObject:@[strip.model[@"edge"], @(markerOffset)] forKey:@"DockedPlacement"];
 }
 
@@ -1816,7 +2163,8 @@ static gboolean positionWindow(GtkWidget *widget, GdkFrameClock *clock, gpointer
         NSSize size = boundedNoteSize(window.frame.size, screen, YES);
         width = size.width;
         height = size.height;
-        if (NSIsEmptyRect(saved) || ![placement isEqual:@[strip.model[@"edge"], @(markerOffset)]]) {
+        NSString *edgeName = strip.model[@"edge"] ?: @"right";
+        if (NSIsEmptyRect(saved) || ![placement isEqual:@[edgeName, @(markerOffset)]]) {
             origin.x = NSMinX(work) + floor((NSWidth(work) - width) * markerOffset);
             origin.y = NSMaxY(work) - height - floor((NSHeight(work) - height) * markerOffset);
         }
@@ -1893,7 +2241,12 @@ static void onUnmap(GtkWidget *window, gpointer data) {
         g_idle_add_full(G_PRIORITY_DEFAULT, resumeEditor, g_object_ref(app.note), g_object_unref);
         return;
     }
-    if (window == app.note) [strip reveal:NO];
+    if (window == app.note && strip) {
+        if (strip.suppressRevealUntilSettled || ![strip pointerInHitRect])
+            [strip collapseWithSuppress:strip.suppressRevealUntilSettled];
+        else
+            [strip scheduleHide];
+    }
     // Do not return focus while All Notes or the edge editor is still open.
     GtkApplication *application = gtk_window_get_application(GTK_WINDOW(app.note));
     if (application) {
@@ -1936,6 +2289,7 @@ void stickies_set_note(GtkWindow *note) {
         }
         [app removeMenu];
         app.note = NULL;
+        [strip invalidateMotion];
         [strip hideUndo];
         [panel orderOut:nil];
         panel = nil;

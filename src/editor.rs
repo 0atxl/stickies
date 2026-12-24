@@ -566,6 +566,19 @@ impl Editor {
         }
         true
     }
+    #[allow(dead_code)]
+    pub fn reset_hidden(&self) {
+        // Clear Always open before cancelling the timeout so its toggled handler
+        // cannot re-arm inactivity closing while the docked window stays hidden.
+        self.keep.set_active(false);
+        if let Some(source) = self.timeout.borrow_mut().take() {
+            source.remove();
+        }
+        self.controls.dismiss();
+        if !self.session.has_other_view(&self.body) {
+            self.selection.dismiss();
+        }
+    }
     pub fn refresh_appearance(self: &Rc<Self>) {
         let style = self.session.style();
         self.syncing_style.set(true);

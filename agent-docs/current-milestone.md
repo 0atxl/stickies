@@ -4,6 +4,12 @@ The active milestone is reliability, Wayland verification, and release finishing
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) tracks remaining roadmap work. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Phase 6C strip motion and lifecycle
+
+Updated `examples/macos-prototype/panel.m`, `examples/macos-prototype/main.rs`, and `src/editor.rs` to match mainline strip timing and interaction lifecycle: `140 ms` hover reveal delay, `350 ms` leave grace (deferred if leaving mid-reveal, reversed on re-enter mid-collapse), `160 ms` reveal and `110 ms` collapse `EaseOutCubic` slide and cross-fade driven by `CADisplayLink` (zero idle CPU, respecting `Reduce motion` and macOS system Reduce Motion), and a `120 ms` exponential hover follower for Classic pull-out and Stacked wave magnification with sticky `frontTab` paint ordering.
+
+Added `stickies_collapse_strip` to suppress re-reveal during pop-out and already-detached tab activation while clearing suppression immediately when the strip is already collapsed and settled. Added `Editor::reset_hidden` to clear `Always open`, remove the armed inactivity timeout, and dismiss footer submenus and unshared selections when hiding a saved docked note. Updated `StickiesApplication` to activate inactive Stickies windows on non-close control clicks, clear `dragging` on mouse-up, and reset `pressed`/`dragging`/`gridPressed` on `NSApplicationDidResignActiveNotification`. Added `nil` guards in `stickies_set_tabs`, `saveFrame`, and `positionWindow`. Startup defaults and relocatable packaging (6D) and Apple Silicon runtime checks (6E) remain pending.
+
 ## Phase 6B native strip parity
 
 Updated the AppKit edge strip in `examples/macos-prototype/panel.m` to match all six themes (`Playful Clean`, `Playful Wavy`, `Paper`, `Minimal Light`, `Minimal Dark`, `Notebook`) on all four screen edges. Uploaded the six bundled edge utility SVGs (`icons/edge/*.svg` and Notebook's `notebook/icon-*.svg`) from `stickies.gresource` via `ui_assets::edge_icon_alpha` and `stickies_set_icon` as owned `CGImage` alpha masks instead of SF Symbols.

@@ -49,12 +49,14 @@ use std::{
 #[cfg(target_os = "macos")]
 #[link(name = "Cocoa", kind = "framework")]
 #[link(name = "Carbon", kind = "framework")]
+#[link(name = "QuartzCore", kind = "framework")]
 #[link(name = "ServiceManagement", kind = "framework")]
 #[link(name = "objc")]
 unsafe extern "C" {
     fn stickies_prepare(min_width: i32, min_height: i32, max_width: i32, max_height: i32);
     fn stickies_watch_detached(window: *mut gtk::ffi::GtkWindow, id: u64);
     fn stickies_focus_window(window: *mut gtk::ffi::GtkWindow);
+    fn stickies_collapse_strip(suppress: bool);
     fn stickies_login_enabled() -> bool;
     fn stickies_set_login(enabled: bool) -> bool;
     fn stickies_show_undo(id: u64);
@@ -207,8 +209,12 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
                 .borrow()
                 .as_ref()
                 .is_some_and(|e| book.storage.is_draft(e.id()).unwrap_or(false));
-            if draft && !book.release_docked() {
-                return glib::Propagation::Stop;
+            if draft {
+                if !book.release_docked() {
+                    return glib::Propagation::Stop;
+                }
+            } else if let Some(editor) = book.current.borrow().as_ref() {
+                editor.reset_hidden();
             }
         }
         glib::Propagation::Proceed
@@ -529,6 +535,10 @@ impl Notebook {
                     return; // A failed save kept the docked note open.
                 }
             }
+            #[cfg(target_os = "macos")]
+            unsafe {
+                stickies_collapse_strip(true);
+            }
             self.pop_out(id);
             return;
         }
@@ -686,6 +696,10 @@ impl Notebook {
         present_note(&window);
         editor.body.grab_focus();
         if transferring {
+            #[cfg(target_os = "macos")]
+            unsafe {
+                stickies_collapse_strip(true);
+            }
             self.window.set_visible(false);
             self.refresh_tabs();
         }
