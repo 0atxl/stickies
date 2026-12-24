@@ -284,12 +284,13 @@ while queue:
         new_ref = f"@rpath/{dep_name}"
         if dep != new_ref:
             changes.append((dep, new_ref))
-    rewrite_plan.append((target, is_exe, is_loader, rpaths, changes))
+    rewrite_plan.append((target, is_exe, is_loader, dylib_id, rpaths, changes))
 
-for target, is_exe, is_loader, old_rpaths, changes in rewrite_plan:
+for target, is_exe, is_loader, dylib_id, old_rpaths, changes in rewrite_plan:
     args = ["install_name_tool"]
-    if not is_exe and not is_loader:
-        args += ["-id", f"@rpath/{target.name}"]
+    if not is_exe and dylib_id:
+        new_id = f"@loader_path/{target.name}" if is_loader else f"@rpath/{target.name}"
+        args += ["-id", new_id]
     for old_dep, new_dep in changes:
         args += ["-change", old_dep, new_dep]
     if is_exe:
