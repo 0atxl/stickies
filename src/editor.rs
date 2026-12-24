@@ -146,8 +146,6 @@ impl Editor {
         body.set_wrap_mode(gtk::WrapMode::WordChar);
         body.set_top_margin(s(6));
         body.set_bottom_margin(s(8));
-        body.set_pixels_above_lines(s(4));
-        body.set_pixels_below_lines(s(4));
         body.set_left_margin(0);
         body.set_right_margin(s(4));
         session.attach_view(&body);
@@ -228,11 +226,10 @@ impl Editor {
             sheet.add_overlay(&handle);
         }
 
-        // Keep the native resize input unchanged; its grip is decorative.
         let resize = gtk::Box::new(gtk::Orientation::Vertical, 0);
         resize.set_size_request(s(16), s(16));
-        resize.set_margin_end(s(2));
-        resize.set_margin_bottom(s(2));
+        resize.set_margin_end(s(12));
+        resize.set_margin_bottom(s(12));
         resize.set_halign(gtk::Align::End);
         resize.set_valign(gtk::Align::End);
         resize.set_cursor_from_name(Some("se-resize"));
@@ -241,6 +238,7 @@ impl Editor {
         mark.set_can_target(false);
         mark.add_css_class("note-resize-grip");
         mark.set_draw_func(|area, cr, w, h| {
+            let _ = cr.save();
             let color = area.color();
             cr.set_source_rgba(
                 color.red().into(),
@@ -258,6 +256,8 @@ impl Editor {
                     cr.scale(1., -1.);
                 }
             }
+            let scale = crate::edge_surface::ui_scale();
+            cr.scale(scale, scale);
             cr.set_line_width(1.4);
             cr.set_line_cap(gtk::cairo::LineCap::Round);
             for inset in [3., 8.] {
@@ -265,6 +265,7 @@ impl Editor {
                 cr.line_to(13., inset);
             }
             let _ = cr.stroke();
+            let _ = cr.restore();
         });
         resize.append(&mark);
         sheet.add_overlay(&resize);
@@ -503,8 +504,16 @@ impl Editor {
         self.root.set_size_request(size.0, size.1);
     }
     pub fn set_resize_edge(&self, edge: gtk::gdk::SurfaceEdge) {
-        let left = edge == gtk::gdk::SurfaceEdge::SouthWest;
-        let top = edge == gtk::gdk::SurfaceEdge::NorthEast;
+        let s = crate::edge_surface::scale_px;
+        let (left, top, cursor) = match edge {
+            gtk::gdk::SurfaceEdge::NorthWest => (true, true, "nw-resize"),
+            gtk::gdk::SurfaceEdge::SouthWest => (true, false, "sw-resize"),
+            _ => (false, false, "se-resize"),
+        };
+        // Leave 2 px after the 26 px grip or 32 px Windows hit box, including 18 px of padding.
+        let title_inset = if cfg!(target_os = "windows") { 16 } else { 10 };
+        self.title
+            .set_margin_start(if top { s(title_inset) } else { 0 });
         self.resize.set_halign(if left {
             gtk::Align::Start
         } else {
@@ -515,23 +524,12 @@ impl Editor {
         } else {
             gtk::Align::End
         });
-        self.resize.set_margin_start(if left { 12 } else { 0 });
-        self.resize.set_margin_end(if left {
-            0
-        } else if top {
-            10
-        } else {
-            12
-        });
-        self.resize.set_margin_top(if top { 10 } else { 0 });
-        self.resize.set_margin_bottom(if top { 0 } else { 12 });
-        self.resize.set_cursor_from_name(Some(if left {
-            "sw-resize"
-        } else if top {
-            "ne-resize"
-        } else {
-            "se-resize"
-        }));
+        let inset = s(if top { 10 } else { 12 });
+        self.resize.set_margin_start(if left { inset } else { 0 });
+        self.resize.set_margin_end(if left { 0 } else { inset });
+        self.resize.set_margin_top(if top { inset } else { 0 });
+        self.resize.set_margin_bottom(if top { 0 } else { inset });
+        self.resize.set_cursor_from_name(Some(cursor));
         self.resize.queue_draw();
         if let Some(mark) = self.resize.first_child() {
             mark.queue_draw();
@@ -581,8 +579,6 @@ impl Editor {
         self.color.set(self.session.color());
         self.background.queue_draw();
         let config = self.resolved.borrow().clone();
-        self.body.set_pixels_above_lines(1);
-        self.body.set_pixels_below_lines(3);
         for (class, enabled) in [
             ("minimal", config.theme == Theme::Minimal),
             (
@@ -590,7 +586,6 @@ impl Editor {
                 config.theme == Theme::Minimal && appearance::dark(&config),
             ),
             ("playful", config.theme == Theme::Playful),
-            ("clean-note", config.clean_playful()),
             ("notebook", config.theme == Theme::Notebook),
         ] {
             if enabled {
@@ -607,7 +602,7 @@ impl Editor {
                 toast.dismiss();
             }
             if let Some(error) = error {
-                let toast = adw::Toast::builder().title(error).use_markup(false).build();
+                let toast = ui_assets::note_error_toast(&error);
                 self.toast.add_toast(toast.clone());
                 self.error_toast.replace(Some(toast));
             }

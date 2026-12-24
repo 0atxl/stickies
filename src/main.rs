@@ -1258,7 +1258,6 @@ mod edge_tests {
         app.register(None::<&gtk::gio::Cancellable>).unwrap();
         let ui = build(&app, &Rc::default()).unwrap();
         let settings = gtk::Settings::default().unwrap();
-        assert!(!settings.is_gtk_enable_animations());
         let settle = || {
             let end = std::time::Instant::now() + Duration::from_millis(250);
             while std::time::Instant::now() < end {
@@ -1268,6 +1267,8 @@ mod edge_tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
         };
+        settle();
+        assert!(!settings.is_gtk_enable_animations());
         desktop.set_boolean("enable-animations", true).unwrap();
         gtk::gio::Settings::sync();
         settle();
@@ -2017,16 +2018,6 @@ mod edge_tests {
             });
             assert!(handled);
         };
-        let popover = |editor: &editor::Editor, name: &str| {
-            let button = find_widget(editor.root.upcast_ref(), &|widget| {
-                widget.is::<gtk::MenuButton>() && widget.tooltip_text().as_deref() == Some(name)
-            })
-            .unwrap()
-            .downcast::<gtk::MenuButton>()
-            .unwrap();
-            let panel = button.popover().unwrap();
-            (button, panel)
-        };
         for detached in [false, true] {
             let open = || {
                 let (editor, window) = if detached {
@@ -2055,66 +2046,48 @@ mod edge_tests {
                     ui.edge.docked.borrow().is_some()
                 }
             };
-            for on_popover in [false, true] {
-                let (editor, window) = open();
-                let (tools_button, tools) = popover(&editor, "More");
-                tools_button.popup();
+            let (editor, window) = open();
+            for (page, button) in [
+                ("color", &editor.controls.color),
+                ("font", &editor.controls.text),
+                ("more", &editor.controls.more),
+            ] {
+                button.emit_clicked();
                 settle();
-                assert!(
-                    tools.is_visible(),
-                    "tools closed before Escape: detached={detached}, on_popover={on_popover}"
-                );
-                assert!(tools.is_mapped());
-                assert!(
-                    find_widget(tools.upcast_ref(), &|widget| {
-                        widget.is::<gtk::MenuButton>() || widget.is::<gtk::DropDown>()
-                    })
-                    .is_none(),
-                    "individual tools must have no nested menus"
-                );
-
-                let popup = tools
-                    .surface()
-                    .unwrap()
-                    .downcast::<gtk::gdk::Popup>()
-                    .unwrap();
-                assert!(popup.is_mapped());
+                let pages = &editor.controls.pages;
+                assert_eq!(pages.visible_child_name().as_deref(), Some(page));
+                assert!(pages.visible_child().unwrap().is_mapped());
                 let footer = editor.controls.root.compute_bounds(&editor.root).unwrap();
                 let body = editor.body.compute_bounds(&editor.root).unwrap();
-                assert!(
-                    footer.intersection(&body).is_none(),
-                    "footer must have its own layout space"
-                );
-                let target = if on_popover {
-                    tools.upcast_ref()
-                } else {
-                    &window
-                };
-                escape(target);
+                assert!(footer.intersection(&body).is_none());
+                escape(&window);
                 settle();
                 assert!(
                     is_open(),
-                    "first Escape must preserve the note: detached={detached}, on_popover={on_popover}"
+                    "Escape on {page} closed the note, detached={detached}"
                 );
-                assert!(!tools.is_visible());
-                escape(&window);
-                assert!(!is_open(), "second Escape must close an Always open note");
+                assert_eq!(pages.visible_child_name().as_deref(), Some("settings"));
             }
+            escape(&window);
+            assert!(!is_open(), "second Escape must close an Always open note");
+            drop(editor);
             let (editor, window) = open();
             escape(&window);
-            assert!(!is_open(), "Escape without a popover must close the note");
+            assert!(!is_open(), "Escape on the default row must close the note");
             drop(editor);
             let (editor, window) = open();
             let connection = rusqlite::Connection::open(storage::database_path()).unwrap();
             connection.execute_batch("CREATE TRIGGER reject_escape_save BEFORE UPDATE ON notes BEGIN SELECT RAISE(FAIL, 'save failure'); END;").unwrap();
             let unsaved_title = format!("Unsaved title {detached}");
             editor.title.set_text(&unsaved_title);
-            let (tools_button, tools) = popover(&editor, "More");
-            tools_button.popup();
+            editor.controls.more.emit_clicked();
             settle();
+            let pages = &editor.controls.pages;
+            assert_eq!(pages.visible_child_name().as_deref(), Some("more"));
             escape(&window);
             settle();
-            assert!(!tools.is_visible());
+            assert!(is_open());
+            assert_eq!(pages.visible_child_name().as_deref(), Some("settings"));
             escape(&window);
             assert!(is_open(), "failed saves must retain the editor");
             assert_eq!(editor.title.text(), unsaved_title);
@@ -2197,17 +2170,25 @@ mod edge_tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
         };
-        for (theme, appearance, name) in [
-            (config::Theme::Paper, config::Appearance::Light, "paper"),
-            (config::Theme::Playful, config::Appearance::Light, "playful"),
+        use config::{Appearance, TabLayout, Theme};
+        for (theme, appearance, layout, name) in [
+            (Theme::Paper, Appearance::Light, TabLayout::Classic, "paper"),
             (
-                config::Theme::Minimal,
-                config::Appearance::Light,
+                Theme::Playful,
+                Appearance::Light,
+                TabLayout::Stacked,
+                "playful",
+            ),
+            (
+                Theme::Minimal,
+                Appearance::Light,
+                TabLayout::Stacked,
                 "minimal-light",
             ),
             (
-                config::Theme::Minimal,
-                config::Appearance::Dark,
+                Theme::Minimal,
+                Appearance::Dark,
+                TabLayout::Classic,
                 "minimal-dark",
             ),
         ] {
@@ -2219,6 +2200,7 @@ mod edge_tests {
             ] {
                 ui.dormant();
                 let mut config = ui.config.borrow().clone();
+                config.tab_layout = layout;
                 config.edge = edge;
                 config.theme = theme;
                 config.appearance = appearance;
@@ -2235,19 +2217,43 @@ mod edge_tests {
                 let tab = ui.edge.tabs.first_child().unwrap().first_child().unwrap();
                 let horizontal = matches!(edge, ScreenEdge::Top | ScreenEdge::Bottom);
                 let bounds = tab.compute_bounds(&ui.edge.strip_root).unwrap();
-                assert_eq!(bounds.height() as i32, if horizontal { 24 } else { 104 });
+                let classic = layout == TabLayout::Classic;
+                let screen = gtk::graphene::Rect::new(0., 0., extent.0 as f32, extent.1 as f32);
+                let visible = bounds.intersection(&screen).unwrap();
+                let depth = if horizontal {
+                    bounds.height()
+                } else {
+                    bounds.width()
+                };
+                assert_eq!(depth, if classic { 26. } else { 22. });
                 if horizontal {
-                    assert!((80..=112).contains(&(bounds.width() as i32)));
+                    assert_eq!(visible.height(), 22.);
+                    assert!((64.0..=90.0).contains(&bounds.width()));
                     assert!(tab.first_child().unwrap().is::<gtk::Label>());
                 } else {
-                    assert_eq!(bounds.width() as i32, 24);
+                    assert_eq!(visible.width(), 22.);
+                    assert_eq!(bounds.height(), if classic { 72. } else { 84. });
+                    assert!(tab.first_child().unwrap().is::<gtk::Fixed>());
                 }
+                // Classic brings its hidden 4 px on screen for the active note.
+                let pull = if classic { 4. } else { 0. };
+                let (dx, dy) = match edge {
+                    ScreenEdge::Left => (pull, 0.),
+                    ScreenEdge::Right => (-pull, 0.),
+                    ScreenEdge::Top => (0., pull),
+                    ScreenEdge::Bottom => (0., -pull),
+                };
+                let active = gtk::graphene::Rect::new(
+                    bounds.x() + dx,
+                    bounds.y() + dy,
+                    bounds.width(),
+                    bounds.height(),
+                );
                 let utilities = ui.edge.tabs.last_child().unwrap();
                 let mut control = utilities.first_child();
                 while let Some(button) = control {
                     let bounds = button.compute_bounds(&ui.edge.strip_root).unwrap();
-                    assert_eq!(bounds.width() as i32, 24);
-                    assert_eq!(bounds.height() as i32, 24);
+                    assert_eq!((bounds.width(), bounds.height()), (22., 22.));
                     control = button.next_sibling();
                 }
                 for _ in 0..3 {
@@ -2294,7 +2300,7 @@ mod edge_tests {
                         .unwrap()
                         .compute_bounds(&ui.edge.strip_root)
                         .unwrap();
-                    assert_eq!(current, bounds);
+                    assert_eq!(current, active);
                     assert!(!ui.edge.stack.is_transition_running());
                     if edge == ScreenEdge::Right {
                         assert_eq!(ui.edge.root.width(), extent.0);
@@ -2306,12 +2312,7 @@ mod edge_tests {
                     assert!(!ui.edge.stack.is_transition_running());
                     assert_eq!((ui.edge.root.width(), ui.edge.root.height()), extent);
                     let tab = ui.edge.tabs.first_child().unwrap().first_child().unwrap();
-                    let bounds = tab.compute_bounds(&ui.edge.strip_root).unwrap();
-                    if edge == ScreenEdge::Right {
-                        assert_eq!((bounds.x() + bounds.width()) as i32, extent.0);
-                    } else if edge == ScreenEdge::Bottom {
-                        assert_eq!((bounds.y() + bounds.height()) as i32, extent.1);
-                    }
+                    assert_eq!(tab.compute_bounds(&ui.edge.strip_root).unwrap(), bounds);
                 }
             }
         }
@@ -2398,16 +2399,17 @@ mod edge_tests {
                 let strip = ui.edge.strip_bounds.get();
                 ui.open_docked(ids[0]);
                 let editor = ui.edge.docked.borrow().clone().unwrap();
-                for size in [
+                for (width, height) in [
                     (editor::WIDTH, editor::HEIGHT),
                     (editor::MIN_WIDTH, editor::MIN_HEIGHT),
                     (700, 600),
                 ] {
-                    editor.set_docked_size(size.0, size.1);
+                    editor.set_docked_size(width, height);
                     ui.place_edge();
                     settle();
                     assert_eq!(ui.edge.strip_bounds.get(), strip);
-                    assert_eq!((editor.root.width(), editor.root.height()), size);
+                    assert_eq!(editor.root.width(), width.min(editor::MAX_WIDTH));
+                    assert_eq!(editor.root.height(), height);
                     let (x, y, w, h) = ui.edge.panel_bounds.get();
                     let (sw, sh) = ui.note_limits();
                     assert!(x >= 0 && y >= 0 && x + w <= sw && y + h <= sh);
@@ -2561,28 +2563,49 @@ mod edge_tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
         };
-        for (theme, appearance, name) in [
-            (config::Theme::Paper, config::Appearance::Light, "paper"),
-            (config::Theme::Playful, config::Appearance::Light, "playful"),
+        use config::{Appearance, PlayfulEdges, Theme};
+        for (theme, appearance, edges, name) in [
             (
-                config::Theme::Notebook,
-                config::Appearance::Light,
+                Theme::Paper,
+                Appearance::Light,
+                PlayfulEdges::Clean,
+                "paper",
+            ),
+            (
+                Theme::Playful,
+                Appearance::Light,
+                PlayfulEdges::Clean,
+                "playful",
+            ),
+            (
+                Theme::Playful,
+                Appearance::Light,
+                PlayfulEdges::Wavy,
+                "playful-wavy",
+            ),
+            (
+                Theme::Notebook,
+                Appearance::Light,
+                PlayfulEdges::Clean,
                 "notebook",
             ),
             (
-                config::Theme::Minimal,
-                config::Appearance::Light,
+                Theme::Minimal,
+                Appearance::Light,
+                PlayfulEdges::Clean,
                 "minimal-light",
             ),
             (
-                config::Theme::Minimal,
-                config::Appearance::Dark,
+                Theme::Minimal,
+                Appearance::Dark,
+                PlayfulEdges::Clean,
                 "minimal-dark",
             ),
         ] {
             let mut config = ui.config.borrow().clone();
             config.theme = theme;
             config.appearance = appearance;
+            config.playful_edges = edges;
             config.font = config::Font::Theme;
             ui.change_settings(config).unwrap();
             ui.open_docked(id);

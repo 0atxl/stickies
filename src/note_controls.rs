@@ -145,7 +145,6 @@ fn font_display(font: Font, theme: Theme) -> (&'static str, &'static str, bool) 
 
 fn footer_button(label: &str) -> gtk::Button {
     let button = gtk::Button::new();
-    button.add_css_class("footer-button");
     button.set_tooltip_text(Some(label));
     button.update_property(&[gtk::accessible::Property::Label(label)]);
     button
@@ -290,7 +289,6 @@ impl NoteControls {
         let color_expand = gtk::ToggleButton::new();
         let color_page = {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, s(2));
-            row.add_css_class("pill-page");
             row.add_css_class("note-controls");
             row.set_hexpand(true);
             row.set_halign(gtk::Align::Fill);
@@ -415,7 +413,6 @@ impl NoteControls {
         };
         let font_page = {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, s(2));
-            row.add_css_class("pill-page");
             row.add_css_class("note-controls");
             row.set_hexpand(true);
             row.set_halign(gtk::Align::Fill);
@@ -521,7 +518,6 @@ impl NoteControls {
         });
         let more_page = {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, s(2));
-            row.add_css_class("pill-page");
             row.add_css_class("note-more");
             row.set_hexpand(true);
             row.set_halign(gtk::Align::Fill);

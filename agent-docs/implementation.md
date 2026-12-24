@@ -27,7 +27,7 @@ Use roughly 10 to 30 ordinary notes, mostly short, with a few longer notes conta
 | Basic multi-monitor correctness | Medium | Both layer surfaces and geometry must track the same surviving output across hotplug and mixed scale without duplicate strips or lost edits. No automatic cursor following. |
 | Cross-compositor Wayland compatibility | Large | Verify placement, focus, input pass-through, resize/movement, fullscreen, scaling, hotplug, and session startup across Sway, KDE Plasma Wayland, and other Layer Shell compositors. |
 | GTK object lifetimes and resource use | Medium | Static review exists, and callbacks use weak references. Confirm closed views, menus, and buffer subscriptions release cleanly across repeated open/close cycles at supported scales. |
-| December 17 and 19 UI runtime recheck | Small | Recheck Classic/Stacked tabs, Bar/Tag markers, Playful Clean/Wavy, inline pill menus, morphing icons, minimum note size (`268 x 240`), Theme vs explicit font button, and Windows capture exclusion on both Linux and Windows. |
+| Release UI verification | Small | Use the [phase 5 baseline](SPEC.md#edge-strip) for the release build. Verify Classic and Stacked tabs, Bar and Tag markers, Clean and Wavy, inline menus, icon motion, the 268 × 240 minimum and Theme versus an explicit font. Check Windows capture exclusion and 100% and 150% DPI on Windows. The [Wayland review](current-milestone.md#phase-5-design-baseline) covers the completed Linux comparisons. |
 | Packaging install, upgrade, and removal verification | Medium | Repeat Arch install, launcher/icon lookup, login, upgrade, and removal checks on the current release candidate without deleting user notes. |
 
 ## Focused follow-ups
@@ -40,7 +40,7 @@ Use roughly 10 to 30 ordinary notes, mostly short, with a few longer notes conta
 | Duplicate state | `app.rs::AppState` retains an open-note guard and temporary overflow membership used by `main.rs` and `edge.rs`; returned events have no production consumers. Trace before consolidating. |
 | Checklist completion branches | `toggle_checklist` removes an existing prefix itself and calls `toggle_line` only to add an absent prefix. Two x/space swap branches inside `toggle_line` appear unreachable in production; verify callers before removing and updating the test that calls the old contract. |
 | High-scale icons and lifetimes | Confirm SVG mask oversampling stays sharp at high scale and that closed editors, sessions, and menus do not accumulate retained objects. |
-| Deferred review items | `L6`/`L7` DPI scaling, `L35` performance refactors, `L27` live dark-mode listening, `L56` migration renaming, `L57` to `L59` packaging/website copy, `N1` version bump, latent cleanups `L2`/`L36`/`L37`/`L41`/`L42`/`L60`, plus minor diff-review follow-ups (`clean-note`, two `is_draft(..).unwrap_or(false)` calls in `main.rs` and `manager.rs`, `edge.rs` search-child unwrap, and `presentation.rs:249-263` pre-call ordering). |
+| Deferred review items | `L6`/`L7` DPI scaling, `L35` performance refactors, `L27` live dark-mode listening, `L56` migration renaming, `L57` to `L59` packaging/website copy, `N1` version bump, latent cleanups `L2`/`L36`/`L37`/`L41`/`L42`/`L60`, plus minor diff-review follow-ups (two `is_draft(..).unwrap_or(false)` calls in `main.rs` and `manager.rs`, `edge.rs` search-child unwrap, and `presentation.rs:249-263` pre-call ordering). |
 
 ## Staged Wayland verification
 

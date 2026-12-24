@@ -110,16 +110,15 @@ glib::wrapper! {
 
 const WIDTH: i32 = 420;
 const HEIGHT: i32 = 500;
-const TAB_GAP: i32 = -6;
-const CLASSIC_TAB_GAP: i32 = 3;
-fn tab_gap(config: &Config) -> i32 {
+const SEARCH_MARGIN: i32 = 6;
+// Gap between tabs and inset at each end. Only Stacked needs room for the wave.
+fn tab_spacing(config: &Config) -> (i32, i32) {
+    let s = crate::edge_surface::scale_px;
     match config.tab_layout {
-        config::TabLayout::Classic => CLASSIC_TAB_GAP,
-        config::TabLayout::Stacked => TAB_GAP,
+        config::TabLayout::Classic => (s(3), s(4)),
+        config::TabLayout::Stacked => (-s(6), s(18)),
     }
 }
-// Covers the largest horizontal wave at either end, including its shadow.
-const TAB_INSET: i32 = 18;
 const TAB_MAGNIFICATION: f64 = 0.24;
 
 // Draw toward the hovered tab from either end. A neighbor must not be trapped
@@ -520,13 +519,27 @@ impl Strip {
         // supplies outside-click dismissal without treating pointer focus as a click.
         let search_anchor = gtk::Box::new(gtk::Orientation::Vertical, 0);
         stack.add_named(&search_anchor, Some("search"));
+        // Paint over the panel border, on the same native surface as the
+        // search results. Leave room for the arrow and the Wavy shadow.
+        let margin = s(SEARCH_MARGIN);
+        search_panel.set_margin_start(margin);
+        search_panel.set_margin_end(margin);
+        search_panel.set_margin_top(margin);
+        search_panel.set_margin_bottom(margin);
+        let search_frame = gtk::Overlay::new();
+        search_frame.set_child(Some(&search_panel));
+        let pointer = gtk::DrawingArea::new();
+        pointer.add_css_class("search-pointer");
+        pointer.set_can_target(false);
+        pointer.set_visible(initial.pointer_visible);
+        search_frame.add_overlay(&pointer);
         let search_popover = gtk::Popover::builder()
             .has_arrow(false)
             .autohide(true)
             .position(gtk::PositionType::Bottom)
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Start)
-            .child(&search_panel)
+            .child(&search_frame)
             .build();
         search_popover.add_css_class("edge-search-popover");
         #[cfg(target_os = "windows")]
@@ -583,12 +596,6 @@ impl Strip {
         delete_toast.set_visible(false);
         delete_toast.set_opacity(0.);
         strip_root.add_overlay(&delete_toast);
-        let pointer = gtk::DrawingArea::new();
-        pointer.set_can_target(false);
-        pointer.set_hexpand(true);
-        pointer.set_vexpand(true);
-        pointer.set_visible(initial.pointer_visible);
-        root.add_overlay(&pointer);
         // CSS ancestry must exist before the first layout measurement.
         strip_window.set_child(Some(&strip_root));
         window.set_child(Some(&root));
@@ -707,7 +714,7 @@ impl Strip {
         }
         self.stack.set_visible(effects.panel.is_some() || outgoing);
         self.pointer
-            .set_visible(effects.pointer_visible || outgoing);
+            .set_visible(effects.pointer_visible || retiring_search);
         self.tabs.set_sensitive(effects.panel != Some("reposition"));
         self.strip_root
             .set_cursor_from_name((effects.panel == Some("reposition")).then_some("grab"));
@@ -806,11 +813,9 @@ impl Ui {
         ) && self.note_switching()
         {
             // Keep the sheet opaque and stationary while GtkStack blends its
-            // two children. The common panel clock fades the new arrow and
-            // releases the outgoing child when the transition finishes.
+            // two children. The panel clock releases the outgoing child.
             self.edge.panel_motion.jump(0.);
             self.edge.stack.set_opacity(1.);
-            self.edge.pointer.set_opacity(if enabled { 0. } else { 1. });
             self.edge.stack.set_transition_duration(motion::PANEL_MS);
             self.edge.stack.set_transition_type(if enabled {
                 gtk::StackTransitionType::Crossfade
@@ -857,7 +862,6 @@ impl Ui {
             if matches!(state, EdgeState::Docked(_) | EdgeState::Search) && enabled {
                 self.edge.panel_motion.jump(0.);
                 self.edge.stack.set_opacity(0.);
-                self.edge.pointer.set_opacity(0.);
             }
         }
     }
@@ -881,11 +885,10 @@ impl Ui {
                 motion::PANEL_MS,
                 self.motion_enabled(),
                 move |value| {
-                    if let Some(ui) = update.upgrade() {
-                        if !ui.note_switching() {
-                            ui.edge.stack.set_opacity(value);
-                        }
-                        ui.edge.pointer.set_opacity(value);
+                    if let Some(ui) = update.upgrade()
+                        && !ui.note_switching()
+                    {
+                        ui.edge.stack.set_opacity(value);
                     }
                 },
                 move || {
@@ -904,13 +907,13 @@ impl Ui {
         progress: f64,
         hovers: &[Rc<motion::Motion>],
     ) {
-        let gap = tab_gap(config);
+        let (gap, inset) = tab_spacing(config);
         let stacked = config.tab_layout == config::TabLayout::Stacked;
         let edge = config.edge;
-        let length = if matches!(edge, ScreenEdge::Top | ScreenEdge::Bottom) {
-            tab.width_request()
+        let (length, depth) = if matches!(edge, ScreenEdge::Top | ScreenEdge::Bottom) {
+            (tab.width_request(), fixed.height_request())
         } else {
-            tab.height_request()
+            (tab.height_request(), fixed.width_request())
         };
         // Derive spacing from painted sizes, never from the raw pointer. The
         // stack keeps its overlap while growing around its fixed center.
@@ -930,8 +933,8 @@ impl Ui {
         } else {
             0.
         };
-        let inset = TAB_INSET as f32 + spread as f32;
-        let distance = (22. * (1. - progress)) as f32;
+        let inset = inset as f32 + spread as f32;
+        let distance = (f64::from(depth) * (1. - progress)) as f32;
         let hover = hovers.get(index).map_or(0., |hover| hover.value());
         let is_active = tab.has_css_class("current-note");
         let pull_pad = if stacked {
@@ -939,15 +942,10 @@ impl Ui {
         } else {
             crate::edge_surface::scale_px(4) as f32
         };
-        let pull = if stacked {
-            0.
+        let pull = if is_active {
+            pull_pad
         } else {
-            let active_pull = if is_active {
-                crate::edge_surface::scale_px(4) as f32
-            } else {
-                0.
-            };
-            (pull_pad * hover as f32).max(active_pull)
+            pull_pad * hover as f32
         };
         let (x, y) = match edge {
             ScreenEdge::Left => (
@@ -1129,7 +1127,6 @@ impl Ui {
         let opacity = if effects.panel.is_some() { 1. } else { 0. };
         self.edge.panel_motion.jump(opacity);
         self.edge.stack.set_opacity(opacity);
-        self.edge.pointer.set_opacity(opacity);
         self.edge.stack.set_visible(effects.panel.is_some());
         if !self.edge.state().is_searching() {
             self.edge.search_popover.popdown();
@@ -1154,6 +1151,41 @@ impl Ui {
         self.finish_strip_motion();
         self.finish_hover_motion();
         self.finish_panel_motion();
+    }
+    fn resize_docked(
+        self: &Rc<Self>,
+        editor: &editor::Editor,
+        (width, height): (i32, i32),
+        dx: i32,
+        dy: i32,
+    ) {
+        let s = crate::edge_surface::scale_px;
+        let edge = self.config.borrow().edge;
+        let (dx, dy) = match edge {
+            ScreenEdge::Right => (-dx, dy),
+            ScreenEdge::Bottom => (-dx, -dy),
+            _ => (dx, dy),
+        };
+        let (max_width, max_height) = self.note_limits();
+        // The drag delta is relative to the start, but the offset already
+        // includes earlier updates. Anchor to the current right edge.
+        let right = match self.edge.docked_offset.get() {
+            Some((ScreenEdge::Bottom, x)) if edge == ScreenEdge::Bottom => {
+                Some(x + editor.docked_size().0)
+            }
+            _ => None,
+        };
+        let max_width = right.unwrap_or(max_width).min(max_width);
+        editor.set_docked_size(
+            (width + dx).clamp(s(editor::MIN_WIDTH), max_width.max(s(editor::MIN_WIDTH))),
+            (height + dy).clamp(s(editor::MIN_HEIGHT), max_height.max(s(editor::MIN_HEIGHT))),
+        );
+        if let Some(right) = right {
+            self.edge
+                .docked_offset
+                .set(Some((edge, right - editor.docked_size().0)));
+        }
+        self.place_edge();
     }
     pub(super) fn configure_docked_editor(self: &Rc<Self>, editor: &Rc<editor::Editor>) {
         let s = crate::edge_surface::scale_px;
@@ -1189,18 +1221,7 @@ impl Ui {
                 {
                     let (start_x, start_y) = pointer_start.get();
                     let (dx, dy) = (x - start_x, y - start_y);
-                    let edge = ui.config.borrow().edge;
-                    let (width, height) = start.get();
-                    let dx = if edge == ScreenEdge::Right { -dx } else { dx };
-                    let dy = if edge == ScreenEdge::Bottom { -dy } else { dy };
-                    let (max_width, max_height) = ui.note_limits();
-                    editor.set_docked_size(
-                        (width + dx as i32)
-                            .clamp(s(editor::MIN_WIDTH), max_width.max(s(editor::MIN_WIDTH))),
-                        (height + dy as i32)
-                            .clamp(s(editor::MIN_HEIGHT), max_height.max(s(editor::MIN_HEIGHT))),
-                    );
-                    ui.place_edge();
+                    ui.resize_docked(&editor, start.get(), dx as i32, dy as i32);
                 }
             });
             editor.resize.add_controller(drag);
@@ -1224,20 +1245,8 @@ impl Ui {
                 move |width, height, dx, dy| {
                     if let (Some(ui), Some(editor)) = (update_ui.upgrade(), update_editor.upgrade())
                     {
-                        let edge = ui.config.borrow().edge;
-                        let dx = if edge == ScreenEdge::Right { -dx } else { dx };
-                        let dy = if edge == ScreenEdge::Bottom { -dy } else { dy };
-                        let (max_width, max_height) = ui.note_limits();
-                        editor.set_docked_size(
-                            (width + dx)
-                                .clamp(s(editor::MIN_WIDTH), max_width.max(s(editor::MIN_WIDTH))),
-                            (height + dy).clamp(
-                                s(editor::MIN_HEIGHT),
-                                max_height.max(s(editor::MIN_HEIGHT)),
-                            ),
-                        );
                         editor.activity();
-                        ui.place_edge();
+                        ui.resize_docked(&editor, (width, height), dx, dy);
                     }
                 },
             );
@@ -1558,6 +1567,8 @@ impl Ui {
                 && !ui.edge.output_suspended()
             {
                 ui.close_edge_search();
+                // Autohide already removed the popover. Retire its arrow in the same frame.
+                ui.finish_panel_motion();
             }
         });
         let weak = Rc::downgrade(ui);
@@ -1781,7 +1792,7 @@ impl Ui {
                         ui.preview_reposition(start, x, y);
                     } else if !repositioning
                         && ui.edge.state().docked_id().is_none()
-                        && x.hypot(y) >= 3.0
+                        && x.hypot(y) >= f64::from(crate::edge_surface::scale_px(3))
                     {
                         let mut config = ui.config.borrow().clone();
                         let next = ui.dragged_offset(start, x, y);
@@ -2021,8 +2032,14 @@ impl Ui {
         let depth = s(22);
         let stacked = config.tab_layout == config::TabLayout::Stacked;
         let pull_pad = if stacked { 0 } else { s(4) };
-        let gap = tab_gap(&config);
+        let (gap, inset) = tab_spacing(&config);
         let util_along = s(22);
+        let count = config.visible_notes as i32;
+        let reserved = (count - 1) * gap
+            + 2 * inset
+            + self.edge.tabs.spacing()
+            + 3 * util_along
+            + 2 * s(motion::HOVER_PAD);
         // Measure the upright titles, but cap their contribution so a long title
         // cannot widen the whole strip. Both orientations use a 22px visible depth.
         let tab_width = if horizontal {
@@ -2044,12 +2061,6 @@ impl Ui {
                 .max()
                 .unwrap_or(0);
             let (screen_width, _) = self.note_limits();
-            let count = config.visible_notes as i32;
-            let reserved = (count - 1) * gap
-                + 2 * TAB_INSET
-                + self.edge.tabs.spacing()
-                + 3 * util_along
-                + 2 * motion::HOVER_PAD;
             let available = ((screen_width - reserved) / count).max(depth);
             let layout = (notes.len() as i32, available);
             // Keep the revealed width while the same tabs share the same space,
@@ -2074,12 +2085,6 @@ impl Ui {
             depth + pull_pad
         } else {
             let (_, screen_height) = self.note_limits();
-            let count = config.visible_notes as i32;
-            let reserved = (count - 1) * gap
-                + 2 * TAB_INSET
-                + self.edge.tabs.spacing()
-                + 3 * util_along
-                + 2 * motion::HOVER_PAD;
             let maximum = if stacked { s(84) } else { s(72) };
             ((screen_height - reserved) / count).clamp(depth, maximum)
         };
@@ -2090,19 +2095,20 @@ impl Ui {
             .imp()
             .pointer
             .set(f64::NAN);
-        let inset = 2 * TAB_INSET;
-
+        if stacked {
+            fixed.add_css_class("stacked-tabs");
+        }
         fixed.set_overflow(gtk::Overflow::Visible);
         fixed.set_size_request(
             if horizontal {
-                (notes.len() as i32 * (tab_width + gap) - gap + inset).max(0)
+                (notes.len() as i32 * (tab_width + gap) - gap + 2 * inset).max(0)
             } else {
                 depth
             },
             if horizontal {
                 depth
             } else {
-                (notes.len() as i32 * (tab_height + gap) - gap + inset).max(0)
+                (notes.len() as i32 * (tab_height + gap) - gap + 2 * inset).max(0)
             },
         );
         for (index, note) in notes.iter().enumerate() {
@@ -2161,23 +2167,13 @@ impl Ui {
             }
             tab.set_size_request(tab_width, tab_height);
             // Match paint_tab's resting inset before any hover frame arrives.
+            let length = if horizontal { tab_width } else { tab_height };
+            let along = f64::from(inset + index as i32 * (length + gap));
             let (x, y) = match config.edge {
-                ScreenEdge::Left => (
-                    -f64::from(pull_pad),
-                    f64::from(TAB_INSET) + index as f64 * f64::from(tab_height + gap),
-                ),
-                ScreenEdge::Right => (
-                    0.,
-                    f64::from(TAB_INSET) + index as f64 * f64::from(tab_height + gap),
-                ),
-                ScreenEdge::Top => (
-                    f64::from(TAB_INSET) + index as f64 * f64::from(tab_width + gap),
-                    -f64::from(pull_pad),
-                ),
-                ScreenEdge::Bottom => (
-                    f64::from(TAB_INSET) + index as f64 * f64::from(tab_width + gap),
-                    0.,
-                ),
+                ScreenEdge::Left => (-f64::from(pull_pad), along),
+                ScreenEdge::Right => (0., along),
+                ScreenEdge::Top => (along, -f64::from(pull_pad)),
+                ScreenEdge::Bottom => (along, 0.),
             };
             fixed.put(&tab, x, y);
             self.edge
@@ -2254,11 +2250,10 @@ impl Ui {
                 let size = if horizontal { tab_width } else { tab_height };
                 // Use resting centers so the growing tabs cannot move their own
                 // hover thresholds and oscillate under a stationary pointer.
-                let position = (((if horizontal { x } else { y })
-                    - f64::from(TAB_INSET)
-                    - f64::from(size) / 2.)
-                    / f64::from(size + gap))
-                .clamp(0., count.saturating_sub(1) as f64);
+                let position =
+                    (((if horizontal { x } else { y }) - f64::from(inset) - f64::from(size) / 2.)
+                        / f64::from(size + gap))
+                    .clamp(0., count.saturating_sub(1) as f64);
                 let layout = fixed.downcast_ref::<TabLayout>().unwrap().imp();
                 layout.pointer.set(position);
                 let front = Some(position.round() as usize);
@@ -2500,8 +2495,9 @@ impl Ui {
             self.edge.search_results.remove(&child);
         }
         let mut ids = Vec::new();
+        let spacing = crate::edge_surface::scale_px(10);
         for note in &notes {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, spacing);
             let dot = gtk::Box::new(gtk::Orientation::Vertical, 0);
             dot.add_css_class("edge-result-color");
             dot.set_valign(gtk::Align::Center);
@@ -2640,6 +2636,7 @@ impl Ui {
         self.transition_edge(EdgeEvent::Collapse);
         if self.edge.strip_phase.get() == StripPhase::Settled {
             self.edge.strip_offset.set(None);
+            self.edge.suppress_reveal_until_settled.set(false);
         }
         self.place_edge();
         self.set_input();
@@ -2826,6 +2823,7 @@ impl Ui {
         }
         let config = self.config.borrow().clone();
         self.apply_edge_classes(&config);
+        let s = crate::edge_surface::scale_px;
         let effects = self.edge.effects(&config, self.dnd.get());
         let (screen_width, screen_height) = self.note_limits();
         let horizontal = matches!(config.edge, ScreenEdge::Top | ScreenEdge::Bottom);
@@ -2931,6 +2929,7 @@ impl Ui {
             && let Some(fixed) = self.edge.tabs.first_child().and_downcast::<gtk::Fixed>()
         {
             let selected = format!("note-{id:?}");
+            let (gap, inset) = tab_spacing(&config);
             let mut child = fixed.first_child();
             let mut index = 0;
             while let Some(tab) = child {
@@ -2941,9 +2940,9 @@ impl Ui {
                     } else {
                         tab.height_request()
                     };
-                    self.edge.pointer_origin.set(Some(
-                        offset + TAB_INSET + index * (length + tab_gap(&config)) + length / 2,
-                    ));
+                    self.edge
+                        .pointer_origin
+                        .set(Some(offset + inset + index * (length + gap) + length / 2));
                 } else {
                     tab.remove_css_class("current-note");
                 }
@@ -2976,11 +2975,13 @@ impl Ui {
             }
         }
         if let Some(panel) = effects.panel {
-            let gap = if self.edge.state().docked_id().is_some() {
+            let gap = s(if self.edge.state().docked_id().is_some() {
                 6
+            } else if self.edge.state().is_searching() {
+                10 - SEARCH_MARGIN
             } else {
                 10
-            };
+            });
             let (max_width, max_height) = if horizontal {
                 (screen_width, screen_height - th - gap)
             } else {
@@ -2993,7 +2994,7 @@ impl Ui {
                 editor.set_docked_size(w.min(max_width), h.min(max_height));
                 editor.set_resize_edge(match config.edge {
                     ScreenEdge::Right => gtk::gdk::SurfaceEdge::SouthWest,
-                    ScreenEdge::Bottom => gtk::gdk::SurfaceEdge::NorthEast,
+                    ScreenEdge::Bottom => gtk::gdk::SurfaceEdge::NorthWest,
                     _ => gtk::gdk::SurfaceEdge::SouthEast,
                 });
                 crate::edge_surface::sync_resize_grip(&editor.resize);
@@ -3026,9 +3027,9 @@ impl Ui {
                     origin - if horizontal { width / 2 } else { height / 2 },
                     |(_, offset)| offset,
                 );
-            // Preserve the sheet position while the bridge can reach the selected tab.
+            // Keep the selected tab inside the span of the sheet.
             let panel_length = if horizontal { width } else { height };
-            let margin = 30.min(panel_length / 2);
+            let margin = s(30).min(panel_length / 2);
             let along = along.clamp(origin - panel_length + margin, origin - margin);
             let along = along.clamp(
                 0,
@@ -3069,11 +3070,12 @@ impl Ui {
         if self.edge.toast_note.get().is_some() {
             let (width, height) = measure(self.edge.delete_toast.upcast_ref());
             let (sx, sy, sw, sh) = self.edge.strip_bounds.get();
+            let gap = s(8);
             let (x, y) = match config.edge {
-                ScreenEdge::Left => (sx + sw + 8, sy + (sh - height) / 2),
-                ScreenEdge::Right => (sx - width - 8, sy + (sh - height) / 2),
-                ScreenEdge::Top => (sx + (sw - width) / 2, sy + sh + 8),
-                ScreenEdge::Bottom => (sx + (sw - width) / 2, sy - height - 8),
+                ScreenEdge::Left => (sx + sw + gap, sy + (sh - height) / 2),
+                ScreenEdge::Right => (sx - width - gap, sy + (sh - height) / 2),
+                ScreenEdge::Top => (sx + (sw - width) / 2, sy + sh + gap),
+                ScreenEdge::Bottom => (sx + (sw - width) / 2, sy - height - gap),
             };
             let x = x.clamp(0, (screen_width - width).max(0));
             let y = y.clamp(0, (screen_height - height).max(0));
@@ -3213,7 +3215,7 @@ impl Ui {
         let expanded = (self.edge.state().is_revealed()
             || self.edge.strip_phase.get() == StripPhase::Collapsing)
             && !self.edge.state().is_repositioning();
-        let pad = if expanded { 20 } else { 7 };
+        let pad = crate::edge_surface::scale_px(if expanded { 20 } else { 7 });
         let (screen_width, screen_height) = self.note_limits();
         let left = (x - pad).max(0);
         let top = (y - pad).max(0);
@@ -3225,6 +3227,7 @@ impl Ui {
         )
     }
     pub(super) fn set_input(&self) {
+        let s = crate::edge_surface::scale_px;
         let effects = self.edge.effects(&self.config.borrow(), self.dnd.get());
         let strip_extra = self
             .edge
@@ -3240,14 +3243,14 @@ impl Ui {
             &self.edge.strip_window,
             Some(self.strip_input_bounds()),
             strip_extra,
-            12,
+            s(12),
             None,
         );
         crate::edge_surface::apply_input_region(
             &self.edge.window,
             effects.panel_input.then(|| self.edge.panel_bounds.get()),
             None,
-            18,
+            s(18),
             panel_passthrough,
         );
     }
@@ -3284,6 +3287,10 @@ impl Ui {
                 (mh, mw)
             }
         };
+        // The marker origin and allocation already include the UI scale.
+        let scale = crate::edge_surface::ui_scale();
+        cr.scale(scale, scale);
+        let (depth, len) = (depth / scale, len / scale);
         let f = 14.0_f64.min(len * 0.44);
         let trace_curve = |cr: &gtk::cairo::Context, close: bool| {
             cr.new_path();
@@ -3358,7 +3365,7 @@ impl Ui {
         let _ = cr.fill();
         trace_curve(cr, false);
         cr.set_source_rgba(border.0, border.1, border.2, border.3);
-        cr.set_line_width(border_width);
+        cr.set_line_width(border_width / scale);
         cr.set_line_join(gtk::cairo::LineJoin::Round);
         cr.set_line_cap(gtk::cairo::LineCap::Butt);
         let _ = cr.stroke();
@@ -3366,103 +3373,65 @@ impl Ui {
     }
 
     pub(super) fn draw_pointer(&self, cr: &gtk::cairo::Context) {
-        // Docked notes link via active-tab pull-out; only Quick Search draws an arrow.
-        if self.edge.state().docked_id().is_some() || self.edge.outgoing_session.borrow().is_some()
-        {
-            return;
-        }
-        let (x, y, w, h) = self.edge.panel_bounds.get();
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        let bounds = gtk::graphene::Rect::new(x as f32, y as f32, w as f32, h as f32);
-        let config = self.config.borrow().clone();
+        let (x, y, width, height) = self.edge.panel_bounds.get();
+        let config = self.config.borrow();
         let edge = config.edge;
         let horizontal = matches!(edge, ScreenEdge::Top | ScreenEdge::Bottom);
-        let start = if horizontal {
-            bounds.x() as f64
+        let (start, length, offset) = if horizontal {
+            (x, width, self.edge.window.margin(Edge::Left))
         } else {
-            bounds.y() as f64
+            (y, height, self.edge.window.margin(Edge::Top))
         };
-        let length = if horizontal {
-            bounds.width() as f64
-        } else {
-            bounds.height() as f64
-        };
-        let offset = if horizontal {
-            self.edge.window.margin(Edge::Left)
-        } else {
-            self.edge.window.margin(Edge::Top)
-        };
-        let origin = if self.edge.outgoing_panel.borrow().is_some() && !self.note_switching() {
-            self.edge.outgoing_origin.get()
-        } else {
-            self.edge.pointer_origin.get()
-        };
-        let center = origin
-            .map_or(start + length / 2., |origin| f64::from(origin - offset))
-            .clamp(start + 30., start + length - 30.);
-        let x = bounds.x() as f64;
-        let y = bounds.y() as f64;
-        let w = bounds.width() as f64;
-        let h = bounds.height() as f64;
-        let inset = 1.;
-        let (tip, a, b) = match edge {
-            ScreenEdge::Left => (
-                (x - 4., center),
-                (x + inset, center - 6.),
-                (x + inset, center + 6.),
-            ),
-            ScreenEdge::Right => (
-                (x + w + 4., center),
-                (x + w - inset, center + 6.),
-                (x + w - inset, center - 6.),
-            ),
-            ScreenEdge::Top => (
-                (center, y - 4.),
-                (center + 6., y + inset),
-                (center - 6., y + inset),
-            ),
-            ScreenEdge::Bottom => (
-                (center, y + h + 4.),
-                (center - 6., y + h - inset),
-                (center + 6., y + h - inset),
-            ),
-        };
-        let (r, g, bg) = if config.theme == config::Theme::Minimal && appearance::dark(&config) {
-            (34. / 255., 37. / 255., 44. / 255.)
-        } else if config.theme == config::Theme::Notebook {
-            crate::notebook::PAPER
-        } else {
-            (248. / 255., 247. / 255., 243. / 255.)
-        };
-        cr.new_path();
-        cr.move_to(a.0, a.1);
-        cr.line_to(tip.0, tip.1);
-        cr.line_to(b.0, b.1);
-        cr.set_source_rgb(r, g, bg);
-        let _ = cr.fill_preserve();
-        let _ = cr.save();
-        cr.set_line_join(gtk::cairo::LineJoin::Round);
-        if config.theme == config::Theme::Minimal && appearance::dark(&config) {
-            cr.set_source_rgba(0.75, 0.80, 0.86, 0.12);
-            cr.set_line_width(0.7);
-        } else if config.theme == config::Theme::Notebook {
-            cr.set_source_rgba(42. / 255., 36. / 255., 32. / 255., 0.16);
-            cr.set_line_width(0.7);
-        } else {
-            cr.set_source_rgba(
-                0.22,
-                0.24,
-                0.27,
-                if config.theme == config::Theme::Minimal {
-                    0.12
-                } else {
-                    0.16
-                },
-            );
-            cr.set_line_width(0.7);
+        let s = crate::edge_surface::scale_px;
+        let margin = s(SEARCH_MARGIN);
+        let clearance = margin + s(30);
+        if length < 2 * clearance {
+            return;
         }
+        // The popup can be clamped to the screen ends. Keep the tip aligned
+        // with the Search button, in popup-local coordinates, through fade-out.
+        let origin = self
+            .edge
+            .outgoing_origin
+            .get()
+            .or(self.edge.pointer_origin.get());
+        let center = f64::from(
+            origin
+                .map_or(length / 2, |origin| origin - offset - start)
+                .clamp(clearance, length - clearance),
+        );
+        let (x, y, angle) = match edge {
+            ScreenEdge::Top => (center, f64::from(margin), 0.),
+            ScreenEdge::Bottom => (center, f64::from(height - margin), std::f64::consts::PI),
+            ScreenEdge::Left => (f64::from(margin), center, -std::f64::consts::FRAC_PI_2),
+            ScreenEdge::Right => (
+                f64::from(width - margin),
+                center,
+                std::f64::consts::FRAC_PI_2,
+            ),
+        };
+        let stroke = if config.theme == config::Theme::Playful && !config.clean_playful() {
+            1.5
+        } else {
+            1.
+        };
+        // scale_css preserves hairline borders. Keep the arrow stroke matched
+        // to that border while scaling the triangle itself.
+        let scale = crate::edge_surface::ui_scale();
+        let stroke = stroke / scale;
+        let _ = cr.save();
+        cr.translate(x, y);
+        cr.rotate(angle);
+        cr.scale(scale, scale);
+        cr.new_path();
+        cr.move_to(-6., stroke);
+        cr.line_to(0., -4.);
+        cr.line_to(6., stroke);
+        cr.set_source_color(&self.edge.pointer.color());
+        let _ = cr.fill_preserve();
+        cr.set_source_color(&self.edge.search_popover.color());
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        cr.set_line_width(stroke);
         let _ = cr.stroke();
         let _ = cr.restore();
     }
@@ -3849,7 +3818,7 @@ mod tests {
             assert_eq!(ui.edge.panel_motion.value(), before);
             // GTK stores widget opacity at 8-bit precision.
             assert!((ui.edge.stack.opacity() - before).abs() <= 1. / 255.);
-            assert!((ui.edge.pointer.opacity() - before).abs() <= 1. / 255.);
+            assert!((ui.edge.search_popover.opacity() - before).abs() <= 1. / 255.);
             settle(160);
             assert_eq!(ui.edge.panel_motion.value(), 1.);
         }
@@ -3940,6 +3909,7 @@ mod tests {
             .unwrap()
             .set_gtk_enable_animations(true);
         Config {
+            tab_layout: config::TabLayout::Stacked,
             launch_at_login: false,
             ..Config::default()
         }
@@ -4009,8 +3979,9 @@ mod tests {
             } else {
                 tab.height_request()
             };
-            let along = f64::from(TAB_INSET)
-                + index.unwrap_or(0) as f64 * f64::from(size + tab_gap(&ui.config.borrow()))
+            let (gap, inset) = tab_spacing(&ui.config.borrow());
+            let along = f64::from(inset)
+                + index.unwrap_or(0) as f64 * f64::from(size + gap)
                 + f64::from(size) / 2.
                 + offset;
             let (x, y) = if horizontal {
@@ -4093,24 +4064,23 @@ mod tests {
                 .all(|hover| hover.value() == 0.)
         );
         let extent = (ui.edge.strip_root.width(), ui.edge.strip_root.height());
-        for (theme, appearance, name) in [
-            (config::Theme::Paper, config::Appearance::Light, "paper"),
-            (config::Theme::Playful, config::Appearance::Light, "playful"),
+        use config::{
+            Appearance,
+            TabLayout::{Classic, Stacked},
+            Theme,
+        };
+        for (theme, appearance, layout, name) in [
+            (Theme::Paper, Appearance::Light, Stacked, "paper"),
+            (Theme::Playful, Appearance::Light, Stacked, "playful"),
             (
-                config::Theme::Notebook,
-                config::Appearance::Light,
-                "notebook",
+                Theme::Playful,
+                Appearance::Light,
+                Classic,
+                "playful-classic",
             ),
-            (
-                config::Theme::Minimal,
-                config::Appearance::Light,
-                "minimal-light",
-            ),
-            (
-                config::Theme::Minimal,
-                config::Appearance::Dark,
-                "minimal-dark",
-            ),
+            (Theme::Notebook, Appearance::Light, Stacked, "notebook"),
+            (Theme::Minimal, Appearance::Light, Stacked, "minimal-light"),
+            (Theme::Minimal, Appearance::Dark, Stacked, "minimal-dark"),
         ] {
             for edge in [
                 ScreenEdge::Left,
@@ -4119,6 +4089,7 @@ mod tests {
                 ScreenEdge::Bottom,
             ] {
                 let mut config = ui.config.borrow().clone();
+                config.tab_layout = layout;
                 config.theme = theme;
                 config.appearance = appearance;
                 config.edge = edge;
@@ -4130,13 +4101,35 @@ mod tests {
                 let fixed = ui.edge.tabs.first_child().unwrap();
                 let tab = fixed.first_child().unwrap();
                 let base = tab.compute_bounds(&ui.edge.strip_root).unwrap();
+                let neighbor = tab.next_sibling().unwrap();
+                let adjacent = neighbor.compute_bounds(&ui.edge.strip_root).unwrap();
+                let size = (fixed.width(), fixed.height());
                 let input = ui.strip_input_bounds();
                 capture(&format!("{prefix}-normal"));
                 hover(Some(0));
                 settle(40);
                 let hovered = tab.compute_bounds(&ui.edge.strip_root).unwrap();
-                assert!((hovered.width() / base.width() - 1.24).abs() < 0.001);
-                assert!((hovered.height() / base.height() - 1.24).abs() < 0.001);
+                if layout == Classic {
+                    let movement = (hovered.x() - base.x(), hovered.y() - base.y());
+                    let expected = match edge {
+                        ScreenEdge::Left => (4., 0.),
+                        ScreenEdge::Right => (-4., 0.),
+                        ScreenEdge::Top => (0., 4.),
+                        ScreenEdge::Bottom => (0., -4.),
+                    };
+                    assert_eq!(movement, expected);
+                    assert_eq!(
+                        (hovered.width(), hovered.height()),
+                        (base.width(), base.height())
+                    );
+                    assert_eq!(
+                        neighbor.compute_bounds(&ui.edge.strip_root).unwrap(),
+                        adjacent
+                    );
+                } else {
+                    assert!((hovered.width() / base.width() - 1.24).abs() < 0.001);
+                    assert!((hovered.height() / base.height() - 1.24).abs() < 0.001);
+                }
                 assert_eq!(ui.edge.tab_hover.borrow()[0].value(), 1.);
                 assert!(!ui.edge.tab_hover.borrow()[0].is_running());
                 let (screen_width, screen_height) = ui.note_limits();
@@ -4147,10 +4140,7 @@ mod tests {
                     ScreenEdge::Bottom => screen_height as f32 - hovered.y() - hovered.height(),
                 };
                 assert!(gap.abs() < 0.01, "hover left an edge gap: {edge:?}/{gap}");
-                assert_eq!(
-                    (fixed.width(), fixed.height()),
-                    (fixed.width_request(), fixed.height_request())
-                );
+                assert_eq!((fixed.width(), fixed.height()), size);
                 assert_eq!(
                     ui.strip_input_bounds(),
                     input,
@@ -4430,7 +4420,8 @@ mod feedback_tests {
                 } else {
                     tabs[0].height_request()
                 };
-                let along = f64::from(TAB_INSET) + f64::from(size + TAB_GAP) + f64::from(size) / 2.;
+                let (gap, inset) = tab_spacing(&ui.config.borrow());
+                let along = f64::from(inset + size + gap) + f64::from(size) / 2.;
                 let (x, y) = if horizontal {
                     (along, 12.)
                 } else {

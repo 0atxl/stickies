@@ -101,6 +101,9 @@ glib::wrapper! {
 
 pub fn view(buffer: Option<&gtk::TextBuffer>) -> gtk::TextView {
     let view: NoteText = glib::Object::new();
+    let s = crate::edge_surface::scale_px;
+    view.set_pixels_above_lines(s(1));
+    view.set_pixels_below_lines(s(3));
     if let Some(buffer) = buffer {
         view.set_buffer(Some(buffer));
     }

@@ -6,9 +6,16 @@
  */
 /* ---- shared ---- */
 .edge-window .tab-title { font-family: Inter, sans-serif; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; }
+/* Strengthen only the frame. Keep the note stripe, fill and directional shadows. */
+.edge-window .stacked-tabs button.note-tab.current-note { --tab-line: alpha(var(--edge-ink), .56); }
+.edge-window.edge-playful .stacked-tabs button.note-tab.current-note {
+  outline: 1px solid alpha(#202923, .52); outline-offset: -1px;
+}
+.edge-window.edge-playful-wavy .stacked-tabs button.note-tab.current-note {
+  outline-color: alpha(#202923, .38); outline-offset: -3px;
+}
 .edge-window .edge-utilities { padding: 0; /* Clipped with GtkWidget::set_overflow(Hidden). */ }
 .edge-window .strip-control { background: transparent; border: none; border-radius: 0; padding: 0; min-width: 22px; min-height: 22px; box-shadow: none; }
-.edge-window.edge-top .strip-control, .edge-window.edge-bottom .strip-control { min-width: 22px; min-height: 22px; }
 /* Hover/press feedback comes from motion; keep non-Playful-Clean fills clear. */
 .edge-window:not(.edge-playful) button.note-tab:hover,
 .edge-window:not(.edge-playful) button.note-tab:active,
@@ -27,7 +34,7 @@
   border: 1px solid alpha(#302922, .16); border-right: none; border-radius: 10px 0 0 10px;
   box-shadow: -2px 2px 6px rgba(24,18,10,.20); }
 .edge-window.edge-paper.edge-right button.note-tab {
-  border: 1px solid alpha(#302922, .16); border-right: none; border-top: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, alpha(#302922, .16)); border-right: none; border-top: 2px solid var(--edge-accent);
   border-radius: 10px 0 0 10px; box-shadow: -2px 2px 6px rgba(24,18,10,.22); }
 .edge-window.edge-paper.edge-right button.note-tab.current-note {
   box-shadow: -2px 3px 8px rgba(24,18,10,.30); }
@@ -37,7 +44,7 @@
   border: 1px solid alpha(#302922, .16); border-left: none; border-radius: 0 10px 10px 0;
   box-shadow: 2px 2px 6px rgba(24,18,10,.20); }
 .edge-window.edge-paper.edge-left button.note-tab {
-  border: 1px solid alpha(#302922, .16); border-left: none; border-top: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, alpha(#302922, .16)); border-left: none; border-top: 2px solid var(--edge-accent);
   border-radius: 0 10px 10px 0; box-shadow: 2px 2px 6px rgba(24,18,10,.22); }
 .edge-window.edge-paper.edge-left button.note-tab.current-note {
   box-shadow: 2px 3px 8px rgba(24,18,10,.30); }
@@ -47,7 +54,7 @@
   border: 1px solid alpha(#302922, .16); border-top: none; border-radius: 0 0 10px 10px;
   box-shadow: 0 2px 6px rgba(24,18,10,.20); }
 .edge-window.edge-paper.edge-top button.note-tab {
-  border: 1px solid alpha(#302922, .16); border-top: none; border-left: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, alpha(#302922, .16)); border-top: none; border-left: 2px solid var(--edge-accent);
   border-radius: 0 0 10px 10px; box-shadow: 0 2px 6px rgba(24,18,10,.22); }
 .edge-window.edge-paper.edge-top button.note-tab.current-note {
   box-shadow: 0 3px 8px rgba(24,18,10,.30); }
@@ -57,7 +64,7 @@
   border: 1px solid alpha(#302922, .16); border-bottom: none; border-radius: 10px 10px 0 0;
   box-shadow: 0 -2px 6px rgba(24,18,10,.20); }
 .edge-window.edge-paper.edge-bottom button.note-tab {
-  border: 1px solid alpha(#302922, .16); border-bottom: none; border-left: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, alpha(#302922, .16)); border-bottom: none; border-left: 2px solid var(--edge-accent);
   border-radius: 10px 10px 0 0; box-shadow: 0 -2px 6px rgba(24,18,10,.22); }
 .edge-window.edge-paper.edge-bottom button.note-tab.current-note {
   box-shadow: 0 -3px 8px rgba(24,18,10,.30); }
@@ -70,39 +77,39 @@
 .edge-window.edge-playful .edge-utilities { background-color: #FFFFFF; }
 /* playful clean / right */
 .edge-window.edge-playful:not(.edge-playful-wavy).edge-right .edge-utilities {
-  border: none; border-radius: 16px 0 0 16px;
+  border: none; border-radius: 10px 0 0 10px;
   box-shadow: inset 1px 1px 0 alpha(white, .70), -2px 2px 6px rgba(0,0,0,.22); }
 .edge-window.edge-playful:not(.edge-playful-wavy).edge-right button.note-tab {
-  border: none; border-radius: 16px 0 0 16px;
+  border: none; border-radius: 10px 0 0 10px;
   background-image: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 60%, rgba(0,0,0,.04));
-  box-shadow: inset 1px 1px 0 alpha(white, .48), inset 0 -1px 0 alpha(black, .06), -2px 2px 6px rgba(0,0,0,.24); }
+  box-shadow: inset 1px 1px 0 alpha(white, .26), inset 0 -1px 0 alpha(black, .06), -2px 2px 6px rgba(0,0,0,.24); }
 .edge-window.edge-playful.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#202923, .08); }
 /* playful clean / left */
 .edge-window.edge-playful:not(.edge-playful-wavy).edge-left .edge-utilities {
-  border: none; border-radius: 0 16px 16px 0;
+  border: none; border-radius: 0 10px 10px 0;
   box-shadow: inset -1px 1px 0 alpha(white, .70), 2px 2px 6px rgba(0,0,0,.22); }
 .edge-window.edge-playful:not(.edge-playful-wavy).edge-left button.note-tab {
-  border: none; border-radius: 0 16px 16px 0;
+  border: none; border-radius: 0 10px 10px 0;
   background-image: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 60%, rgba(0,0,0,.04));
-  box-shadow: inset -1px 1px 0 alpha(white, .48), inset 0 -1px 0 alpha(black, .06), 2px 2px 6px rgba(0,0,0,.24); }
+  box-shadow: inset -1px 1px 0 alpha(white, .26), inset 0 -1px 0 alpha(black, .06), 2px 2px 6px rgba(0,0,0,.24); }
 .edge-window.edge-playful.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#202923, .08); }
 /* playful clean / top */
 .edge-window.edge-playful:not(.edge-playful-wavy).edge-top .edge-utilities {
-  border: none; border-radius: 0 0 16px 16px;
+  border: none; border-radius: 0 0 10px 10px;
   box-shadow: inset 1px -1px 0 alpha(white, .70), 0 2px 6px rgba(0,0,0,.22); }
 .edge-window.edge-playful:not(.edge-playful-wavy).edge-top button.note-tab {
-  border: none; border-radius: 0 0 16px 16px;
+  border: none; border-radius: 0 0 10px 10px;
   background-image: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 60%, rgba(0,0,0,.04));
-  box-shadow: inset 1px -1px 0 alpha(white, .48), inset -1px 0 0 alpha(black, .06), 0 2px 6px rgba(0,0,0,.24); }
+  box-shadow: inset 1px -1px 0 alpha(white, .26), inset -1px 0 0 alpha(black, .06), 0 2px 6px rgba(0,0,0,.24); }
 .edge-window.edge-playful.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#202923, .08); }
 /* playful clean / bottom */
 .edge-window.edge-playful:not(.edge-playful-wavy).edge-bottom .edge-utilities {
-  border: none; border-radius: 16px 16px 0 0;
+  border: none; border-radius: 10px 10px 0 0;
   box-shadow: inset 1px 1px 0 alpha(white, .70), 0 -2px 6px rgba(0,0,0,.22); }
 .edge-window.edge-playful:not(.edge-playful-wavy).edge-bottom button.note-tab {
-  border: none; border-radius: 16px 16px 0 0;
+  border: none; border-radius: 10px 10px 0 0;
   background-image: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 60%, rgba(0,0,0,.04));
-  box-shadow: inset 1px 1px 0 alpha(white, .48), inset -1px 0 0 alpha(black, .06), 0 -2px 6px rgba(0,0,0,.24); }
+  box-shadow: inset 1px 1px 0 alpha(white, .26), inset -1px 0 0 alpha(black, .06), 0 -2px 6px rgba(0,0,0,.24); }
 .edge-window.edge-playful.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#202923, .08); }
 
 /* ======== playful wavy ======== */
@@ -146,7 +153,7 @@
   border: 1px solid #D9E0E8; border-right: none; border-radius: 10px 0 0 10px;
   box-shadow: -2px 2px 6px rgba(16,24,40,.09); }
 .edge-window.edge-minimal.edge-right button.note-tab {
-  border: 1px solid #D9E0E8; border-right: none; border-left: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, #D9E0E8); border-right: none; border-left: 2px solid var(--edge-accent);
   border-radius: 10px 0 0 10px; box-shadow: -2px 2px 6px rgba(16,24,40,.10); }
 .edge-window.edge-minimal.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#252C34, .08); }
 /* minimal / left */
@@ -154,7 +161,7 @@
   border: 1px solid #D9E0E8; border-left: none; border-radius: 0 10px 10px 0;
   box-shadow: 2px 2px 6px rgba(16,24,40,.09); }
 .edge-window.edge-minimal.edge-left button.note-tab {
-  border: 1px solid #D9E0E8; border-left: none; border-right: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, #D9E0E8); border-left: none; border-right: 2px solid var(--edge-accent);
   border-radius: 0 10px 10px 0; box-shadow: 2px 2px 6px rgba(16,24,40,.10); }
 .edge-window.edge-minimal.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#252C34, .08); }
 /* minimal / top */
@@ -162,7 +169,7 @@
   border: 1px solid #D9E0E8; border-top: none; border-radius: 0 0 10px 10px;
   box-shadow: 0 2px 6px rgba(16,24,40,.09); }
 .edge-window.edge-minimal.edge-top button.note-tab {
-  border: 1px solid #D9E0E8; border-top: none; border-bottom: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, #D9E0E8); border-top: none; border-bottom: 2px solid var(--edge-accent);
   border-radius: 0 0 10px 10px; box-shadow: 0 2px 6px rgba(16,24,40,.10); }
 .edge-window.edge-minimal.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#252C34, .08); }
 /* minimal / bottom */
@@ -170,7 +177,7 @@
   border: 1px solid #D9E0E8; border-bottom: none; border-radius: 10px 10px 0 0;
   box-shadow: 0 -2px 6px rgba(16,24,40,.09); }
 .edge-window.edge-minimal.edge-bottom button.note-tab {
-  border: 1px solid #D9E0E8; border-bottom: none; border-top: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, #D9E0E8); border-bottom: none; border-top: 2px solid var(--edge-accent);
   border-radius: 10px 10px 0 0; box-shadow: 0 -2px 6px rgba(16,24,40,.10); }
 .edge-window.edge-minimal.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#252C34, .08); }
 
@@ -186,7 +193,7 @@
   border: 1px solid #3D4350; border-right: none; border-radius: 10px 0 0 10px;
   box-shadow: -2px 2px 8px rgba(0,0,0,.40); }
 .edge-window.edge-minimal-dark.edge-right button.note-tab {
-  border: 1px solid #3D4350; border-right: none; border-left: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, #3D4350); border-right: none; border-left: 2px solid var(--edge-accent);
   border-radius: 10px 0 0 10px; box-shadow: -2px 2px 8px rgba(0,0,0,.42); }
 .edge-window.edge-minimal-dark.edge-right .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#EDF0F4, .09); }
 /* minimal-dark / left */
@@ -194,7 +201,7 @@
   border: 1px solid #3D4350; border-left: none; border-radius: 0 10px 10px 0;
   box-shadow: 2px 2px 8px rgba(0,0,0,.40); }
 .edge-window.edge-minimal-dark.edge-left button.note-tab {
-  border: 1px solid #3D4350; border-left: none; border-right: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, #3D4350); border-left: none; border-right: 2px solid var(--edge-accent);
   border-radius: 0 10px 10px 0; box-shadow: 2px 2px 8px rgba(0,0,0,.42); }
 .edge-window.edge-minimal-dark.edge-left .strip-control + .strip-control { box-shadow: inset 0 1px 0 alpha(#EDF0F4, .09); }
 /* minimal-dark / top */
@@ -202,7 +209,7 @@
   border: 1px solid #3D4350; border-top: none; border-radius: 0 0 10px 10px;
   box-shadow: 0 2px 8px rgba(0,0,0,.40); }
 .edge-window.edge-minimal-dark.edge-top button.note-tab {
-  border: 1px solid #3D4350; border-top: none; border-bottom: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, #3D4350); border-top: none; border-bottom: 2px solid var(--edge-accent);
   border-radius: 0 0 10px 10px; box-shadow: 0 2px 8px rgba(0,0,0,.42); }
 .edge-window.edge-minimal-dark.edge-top .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#EDF0F4, .09); }
 /* minimal-dark / bottom */
@@ -210,7 +217,7 @@
   border: 1px solid #3D4350; border-bottom: none; border-radius: 10px 10px 0 0;
   box-shadow: 0 -2px 8px rgba(0,0,0,.40); }
 .edge-window.edge-minimal-dark.edge-bottom button.note-tab {
-  border: 1px solid #3D4350; border-bottom: none; border-top: 2px solid var(--edge-accent);
+  border: 1px solid var(--tab-line, #3D4350); border-bottom: none; border-top: 2px solid var(--edge-accent);
   border-radius: 10px 10px 0 0; box-shadow: 0 -2px 8px rgba(0,0,0,.42); }
 .edge-window.edge-minimal-dark.edge-bottom .strip-control + .strip-control { box-shadow: inset 1px 0 0 alpha(#EDF0F4, .09); }
 
@@ -234,12 +241,34 @@
   box-shadow: 0 0 0 1px alpha(#0b0d12, .52), 0 1px 5px alpha(black, .35);
 }
 
-/* The deletion toast shares the strip surface and the edge utility chrome. */
-.edge-window .edge-delete-toast { background: #FAF4E4; color: #302922; font-family: Inter, sans-serif; font-size: 12px; border: 1px solid alpha(#302922, .16); border-radius: 8px; padding: 4px 8px; box-shadow: 0 2px 6px alpha(black, .18); }
-.edge-window.edge-playful .edge-delete-toast { background: #FFFFFF; color: #202923; }
-.edge-window.edge-minimal .edge-delete-toast { background: #FFFFFF; color: #252C34; border-color: #D9E0E8; }
-.edge-window.edge-minimal-dark .edge-delete-toast { background: #262A33; color: #EDF0F4; border-color: #3D4350; box-shadow: 0 2px 8px alpha(black, .40); }
+/* Quick Search, Reposition and the strip's Undo toast share the utility palette. */
+.edge-window { --edge-surface: #faf4e4; --edge-ink: #302922; --edge-line: #dad4c5; }
+.edge-window.edge-playful { --edge-surface: #fff; --edge-ink: #202923; --edge-line: #e6e1e5; }
+.edge-window.edge-playful-wavy { --edge-line: #202923; }
+.edge-window.edge-minimal { --edge-surface: #fff; --edge-ink: #252c34; --edge-line: #d9e0e8; }
+.edge-window.edge-minimal-dark { --edge-surface: #262a33; --edge-ink: #edf0f4; --edge-line: #3d4350; }
+.edge-window .edge-search { font-family: Inter, sans-serif; font-size: 13px; border-radius: 12px; padding: 8px; }
+.edge-window .edge-search, .edge-window .edge-delete-toast {
+  background: var(--edge-surface); color: var(--edge-ink); border: 1px solid var(--edge-line);
+}
+.edge-window .edge-delete-toast { font-family: Inter, sans-serif; font-size: 12px; border-radius: 8px; padding: 4px 8px; box-shadow: 0 2px 6px alpha(black, .18); }
+.edge-window.edge-minimal-dark .edge-delete-toast { box-shadow: 0 2px 8px alpha(black, .40); }
+.edge-window.edge-playful-wavy .edge-search,
+.edge-window.edge-playful-wavy .edge-delete-toast {
+  border-width: 1.5px; box-shadow: 2px 2px 0 alpha(#141815, .64);
+}
+/* Reserve room for the hard shadow inside the Reposition stack. */
+.edge-window.edge-playful-wavy stack > .edge-search { margin: 0 2px 2px 0; }
+/* Cairo reads the arrow stroke and fill from these two widgets. */
+.edge-window .edge-search-popover { color: var(--edge-line); }
+.edge-window .search-pointer { color: var(--edge-surface); }
 .edge-window .edge-delete-toast button { background: transparent; color: inherit; border: none; box-shadow: none; padding: 4px 6px; min-height: 22px; border-radius: 5px; font-size: 12px; }
+.edge-search searchentry { min-height: 30px; background: transparent; color: var(--edge-ink); border: 1px solid var(--edge-line); border-radius: 8px; box-shadow: none; }
+.edge-search list { background: transparent; }
+.edge-search row { background: transparent; color: var(--edge-ink); min-height: 24px; padding: 2px 6px; border-radius: 6px; }
+.edge-search row:selected { background: alpha(var(--edge-ink), .12); }
+.edge-search .edge-result-title { font-size: 13px; }
+.edge-search .edge-create-result { background: transparent; color: var(--edge-ink); border: none; box-shadow: none; font-size: 12px; padding: 8px; }
 
 .edge-window .edge-marker .marker-dot,
 .edge-window .edge-marker.dot-capsule .marker-dot,

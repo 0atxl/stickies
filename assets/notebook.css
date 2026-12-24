@@ -14,7 +14,7 @@
 .management.notebook .inline-content { padding: 24px 24px 22px 38px; }
 .management.notebook .editor-region { background: #ece6da; }
 .management.notebook .list-column { border-right-color: #c9bfb0; }
-.management.notebook .appearance-panel, .management.notebook .appearance-drawer { background: #f4efe4; }
+.management.notebook .appearance-panel, .management.notebook .appearance-drawer { background: var(--panel-bg); }
 
 .individual.notebook .editor-title, .individual.notebook .editor-body,
 .individual.notebook .editor-body text, .management.notebook .inline-title,
@@ -23,32 +23,22 @@
 }
 .individual.notebook .metadata, .individual.notebook .dim-label,
 .management.notebook .metadata, .management.notebook .dim-label { color: #5a554e; font-size: 10px; }
-.management.notebook .row-snippet { font-size: 11px; }
-.management.notebook .row-content { border-radius: 8px; }
-.management.notebook .note-list row {
-  border: none; border-bottom: 1px solid var(--hairline); border-radius: 0;
-  padding-bottom: 5px; margin-bottom: 5px;
-}
-.management.notebook .note-list row:selected { background: transparent; }
-.management.notebook .note-list row:selected .row-content { background: var(--selected); }
+.management.notebook .note-list row { border-bottom: 1px solid var(--hairline); }
 
 /* Keep resting controls in warm ink; reserve ballpoint blue for active states. */
 .management.notebook .collection-filters button { color: var(--muted); }
 .management.notebook .collection-filters button.selected { background: var(--focus); color: #fbf8f1; }
 .management.notebook .selection-badge { background: #2c4f9e; color: #fbf8f1; }
 .management.notebook .theme-choice:checked .theme-sample { background: var(--selected); border-color: #2c4f9e; }
-.management.notebook .archive-badge { font-size: 10px; color: #5a554e; background: #ece6da; padding: 2px 5px; border-radius: 3px; opacity: 1; }
 
 .individual.notebook .note-footer, .management.notebook .note-footer {
   border: 1px solid alpha(#c9bfb0, .65); border-radius: 999px;
   background: #fbf8f1; box-shadow: 0 2px 8px alpha(#3a2c1e, .10), 0 1px 2px alpha(#3a2c1e, .06);
 }
-.individual.notebook .note-footer button, .management.notebook .note-footer button {
-  color: #2a2420; opacity: .82;
-}
-.individual.notebook .note-footer button:hover, .management.notebook .note-footer button:hover,
-.individual.notebook .note-footer button:checked, .management.notebook .note-footer button:checked {
-  color: #2c4f9e; opacity: 1;
+/* Swatch checkmarks use their own contrasting ink. Delete stays red. */
+.notebook .note-footer button:hover:not(.color-swatch):not(.delete-action):not(:disabled),
+.notebook .note-footer button:checked:not(.color-swatch):not(.delete-action):not(:disabled) {
+  color: #2c4f9e;
 }
 .individual.notebook popover > contents, .management.notebook popover > contents {
   background: #fbf8f1; color: #2a2420; border: 1px solid #d8d0c3;
@@ -60,8 +50,8 @@
 .individual.notebook .editor-title:focus-within, .management.notebook .inline-title:focus-within {
   box-shadow: inset 0 -1px alpha(#2c4f9e, .55); border-radius: 0;
 }
-.individual.notebook button:focus-visible, .individual.notebook checkbutton:focus-visible,
-.management.notebook button:focus-visible, .management.notebook checkbutton:focus-visible,
+.individual.notebook button:not(.color-swatch):focus-visible, .individual.notebook checkbutton:focus-visible,
+.management.notebook button:not(.color-swatch):focus-visible, .management.notebook checkbutton:focus-visible,
 .management.notebook switch:focus-visible, .management.notebook row:focus-visible,
 .edge-window.edge-notebook button:focus-visible {
   outline: 2px solid #2c4f9e; outline-offset: -2px;
@@ -77,6 +67,7 @@
 .individual.notebook toast button, .management.notebook toast button { color: #2c4f9e; opacity: 1; }
 
 /* Keep the paper and ink accents on the shared tab silhouette. */
+.edge-window.edge-notebook { --edge-surface: #fbf8f1; --edge-ink: #2a2420; --edge-line: #c5bfb4; }
 .edge-window.edge-notebook .edge-utilities {
   background: #fbf8f1; border: 1px solid #c5bfb4;
   box-shadow: -2px 2px 6px alpha(#2a2014, .16);
@@ -98,7 +89,7 @@
 .edge-window.edge-notebook .tab-title { color: #2a2420; letter-spacing: 0.03em; }
 .edge-window.edge-notebook button.note-tab, .edge-window.edge-notebook button.note-tab:hover,
 .edge-window.edge-notebook button.note-tab:active {
-  background: #fbf8f1; background-image: none; border: 1px solid #c5bfb4;
+  background: #fbf8f1; background-image: none; border: 1px solid var(--tab-line, #c5bfb4);
 }
 .edge-window.edge-notebook.edge-right button.note-tab {
   border-right: none; border-left: 2px solid var(--edge-accent); border-radius: 8px 0 0 8px;
@@ -117,22 +108,15 @@
   box-shadow: 0 -2px 6px alpha(#2a2014, .18);
 }
 .edge-window.edge-notebook button.note-tab.current-note {
-  background-color: #e7edf4; border-color: #a8b8d0; color: #2c4f9e;
+  --tab-line: #a8b8d0; background-color: #e7edf4; color: #2c4f9e;
 }
-.edge-window.edge-notebook.edge-right button.note-tab.current-note { border-left-color: #2c4f9e; }
-.edge-window.edge-notebook.edge-left button.note-tab.current-note { border-right-color: #2c4f9e; }
-.edge-window.edge-notebook.edge-top button.note-tab.current-note { border-bottom-color: #2c4f9e; }
-.edge-window.edge-notebook.edge-bottom button.note-tab.current-note { border-top-color: #2c4f9e; }
-.edge-window.edge-notebook .edge-search {
-  background: #f8f5ee; color: #2a2420; border-color: #c5bfb4; border-radius: 6px;
-}
+.edge-window.edge-notebook .current-note .tab-title { color: #2c4f9e; }
+.edge-window.edge-notebook .stacked-tabs button.note-tab.current-note { --tab-line: #6480b4; }
+.edge-window.edge-notebook .edge-search { border-radius: 8px; }
 .edge-window.edge-notebook .edge-search searchentry {
   color: #2a2420; caret-color: #2c4f9e; border-color: #c5bfb4; border-radius: 4px;
 }
 .edge-window.edge-notebook .edge-search row { color: #2a2420; border-radius: 4px; }
 .edge-window.edge-notebook .edge-search row:selected { background: #e7edf4; }
 .edge-window.edge-notebook .edge-create-result { color: #2c4f9e; }
-.edge-window.edge-notebook .edge-delete-toast {
-  background: #fbf8f1; color: #2a2420; border-color: #c5bfb4;
-}
 .edge-window.edge-notebook .edge-delete-toast button { color: #2c4f9e; }

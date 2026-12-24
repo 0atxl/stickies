@@ -387,8 +387,6 @@ impl ManagerUi {
     }
     fn sync_editor(self: &Rc<Self>) {
         let defaults = self.config.borrow().clone();
-        self.body.set_pixels_above_lines(1);
-        self.body.set_pixels_below_lines(3);
         if defaults.theme == Theme::Minimal {
             self.window.add_css_class("minimal");
         } else {
@@ -403,11 +401,6 @@ impl ManagerUi {
             self.window.add_css_class("playful");
         } else {
             self.window.remove_css_class("playful");
-        }
-        if defaults.clean_playful() {
-            self.window.add_css_class("clean-note");
-        } else {
-            self.window.remove_css_class("clean-note");
         }
         if defaults.theme == Theme::Notebook {
             self.window.add_css_class("notebook");
@@ -425,14 +418,6 @@ impl ManagerUi {
         if let Some(session) = session {
             self.color.set(session.color());
             self.pin.set_active(session.pinned());
-            let pin_label = if session.pinned() {
-                "Unpin note"
-            } else {
-                "Pin note"
-            };
-            self.pin.set_tooltip_text(Some(pin_label));
-            self.pin
-                .update_property(&[gtk::accessible::Property::Label(pin_label)]);
             let error = session.error();
             let error_key = error.clone().map(|message| (session.id(), message));
             if (self.window.is_visible() || error_key.is_none())
@@ -444,7 +429,7 @@ impl ManagerUi {
                     toast.dismiss();
                 }
                 if let Some(error) = &error {
-                    let toast = adw::Toast::builder().title(error).use_markup(false).build();
+                    let toast = ui_assets::note_error_toast(error);
                     // Show an error again once its toast has been dismissed.
                     let weak = Rc::downgrade(self);
                     toast.connect_dismissed(move |_| {
@@ -533,6 +518,7 @@ impl ManagerUi {
             }
             if let Some(note) = self.notes.borrow().iter().find(|n| n.id == id) {
                 self.color.set(note.color);
+                self.pin.set_active(note.pinned);
             }
             self.save_state.set_text("Archived · restore to edit");
             self.save_state.remove_css_class("error");
@@ -540,6 +526,14 @@ impl ManagerUi {
             self.save_indicator
                 .set_tooltip_text(Some("Restore this note to edit it"));
         }
+        let pin_label = if self.pin.is_active() {
+            "Unpin note"
+        } else {
+            "Pin note"
+        };
+        self.pin.set_tooltip_text(Some(pin_label));
+        self.pin
+            .update_property(&[gtk::accessible::Property::Label(pin_label)]);
         self.syncing_style.set(true);
         self.controls.sync(&style, self.color.get(), defaults.theme);
         self.controls.set_editable(self.body.is_editable());
@@ -839,8 +833,6 @@ pub fn build_window(
     crate::editor::connect_checklist_backspace(&body);
     body.add_css_class("inline-body");
     body.set_wrap_mode(gtk::WrapMode::WordChar);
-    body.set_pixels_above_lines(s(3));
-    body.set_pixels_below_lines(s(5));
     body.set_top_margin(s(6));
     body.set_bottom_margin(s(8));
     let body_scroll = gtk::ScrolledWindow::builder()
@@ -1307,14 +1299,13 @@ pub fn build_window(
         keys.connect_key_pressed(move |_, key, _, _| {
             if key == gtk::gdk::Key::Escape
                 && let Some(ui) = weak.upgrade()
+                && (ui.controls.dismiss() || ui.selection.dismiss())
             {
-                ui.selection.dismiss();
-                ui.controls.dismiss();
                 return gtk::glib::Propagation::Stop;
             }
             gtk::glib::Propagation::Proceed
         });
-        ui.controls.root.add_controller(keys);
+        editor.add_controller(keys);
     }
     ui.refresh(None);
     ui.sync_editor();
