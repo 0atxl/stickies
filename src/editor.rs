@@ -197,9 +197,14 @@ impl Editor {
         let toast = adw::ToastOverlay::new();
         toast.set_child(Some(&sheet));
         root.set_child(Some(&toast));
-        let window_handle = gtk::WindowHandle::new();
-        window_handle.set_child(Some(&header));
-        content.append(&window_handle);
+        if cfg!(target_os = "macos") {
+            // The title receives clicks directly. Detached notes have a separate drag grip.
+            content.append(&header);
+        } else {
+            let window_handle = gtk::WindowHandle::new();
+            window_handle.set_child(Some(&header));
+            content.append(&window_handle);
+        }
         let weak_session = Rc::downgrade(&session);
         crate::text_editing::bind_history(&body, move || weak_session.upgrade());
         content.append(&scroll);
@@ -488,7 +493,7 @@ impl Editor {
         editor
     }
 
-    #[cfg(test)]
+    #[allow(dead_code)]
     pub fn id(&self) -> crate::app::NoteId {
         self.session.id()
     }

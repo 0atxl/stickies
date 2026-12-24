@@ -1360,7 +1360,7 @@ mod tests {
             &[
                 &gtk::gdk::Key::z,
                 &0u32,
-                &gtk::gdk::ModifierType::CONTROL_MASK
+                &crate::text_editing::PRIMARY_MODIFIER
             ]
         ));
         assert_eq!(title.text(), "");
@@ -1370,7 +1370,7 @@ mod tests {
             &[
                 &gtk::gdk::Key::y,
                 &0u32,
-                &gtk::gdk::ModifierType::CONTROL_MASK
+                &crate::text_editing::PRIMARY_MODIFIER
             ]
         ));
         assert_eq!(title.text(), "café 東京");

@@ -46,7 +46,9 @@ pub struct Callbacks {
 }
 struct ManagerUi {
     window: adw::ApplicationWindow,
+    drawer: adw::OverlaySplitView,
     settings_panel: crate::settings::Panel,
+    on_settings_refresh: RefCell<Option<Box<dyn Fn()>>>,
     storage: Rc<Storage>,
     callbacks: Callbacks,
     config: Rc<RefCell<Config>>,
@@ -103,17 +105,41 @@ impl ManagerWindow {
         self.0.refresh(None);
     }
     pub fn refresh_appearance(&self) {
-        self.0.settings_panel.refresh();
+        self.0.refresh_settings();
         self.0.sync_editor();
+    }
+    pub fn set_settings_visible(&self, visible: bool) {
+        if visible {
+            self.0.refresh_settings();
+        }
+        self.0.drawer.set_show_sidebar(visible);
+    }
+    #[allow(dead_code)]
+    pub fn on_settings_refresh(&self, hook: impl Fn() + 'static) {
+        self.0.on_settings_refresh.replace(Some(Box::new(hook)));
     }
     pub fn window(&self) -> &adw::ApplicationWindow {
         &self.0.window
+    }
+    #[allow(dead_code)]
+    pub fn focus_search(&self) {
+        self.0.search.grab_focus();
+    }
+    #[allow(dead_code)]
+    pub fn flush(&self) -> bool {
+        self.0.flush()
     }
     pub fn close_editor(&self) -> bool {
         self.0.release_editor()
     }
 }
 impl ManagerUi {
+    fn refresh_settings(&self) {
+        if let Some(hook) = self.on_settings_refresh.borrow().as_ref() {
+            hook();
+        }
+        self.settings_panel.refresh();
+    }
     fn release_editor(&self) -> bool {
         let session = self.session.borrow().clone();
         session.is_none_or(|session| session.release_view(&self.body))
@@ -1010,7 +1036,9 @@ pub fn build_window(
     });
     let ui = Rc::new(ManagerUi {
         window,
+        drawer,
         settings_panel: panel,
+        on_settings_refresh: RefCell::new(None),
         storage,
         callbacks,
         config,
@@ -1126,14 +1154,11 @@ pub fn build_window(
             }
         });
     }
-    let weak = drawer.downgrade();
     let settings_ui = Rc::downgrade(&ui);
     settings.connect_clicked(move |_| {
         if let Some(ui) = settings_ui.upgrade() {
-            ui.settings_panel.refresh();
-        }
-        if let Some(d) = weak.upgrade() {
-            d.set_show_sidebar(!d.shows_sidebar());
+            let show = !ui.drawer.shows_sidebar();
+            ManagerWindow(ui).set_settings_visible(show);
         }
     });
     let weak = ui.window.downgrade();

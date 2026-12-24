@@ -4,6 +4,16 @@ The active milestone is reliability, Wayland verification, and release finishing
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) tracks remaining roadmap work. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Phase 6A macOS sync and shared parity
+
+Created the `macos-parity` branch off `22f8f86` (keeping `codex/macos-prototype` at `73e8686` untouched) and brought over the 14-file `3fb505f..73e8686` macOS delta without reverting phases 1 to 5.
+
+Reconciled the shared Rust modules: kept `22f8f86`'s unconditional `note_error_toast`, visible-disabled archived `Pop out`, archived `Pin` sync, Escape handling, and Bottom `NorthWest` resize with title clearance; dropped the macOS `adw::BreakpointBin` workaround and stale `26/28 px` `.editor-card` padding overrides; moved `stickies_login_enabled` out of `src/settings.rs` into a `ManagerWindow::on_settings_refresh` hook wired from `examples/macos-prototype/main.rs`; and added `PRIMARY_MODIFIER` (`META_MASK` on macOS) in `src/text_editing.rs` so `Cmd+Z`, `Cmd+Shift+Z`, `Cmd+Y`, `Cmd+B/I/U`, and `Cmd+A` work in both title and body fields.
+
+Updated `examples/macos-prototype/main.rs` to load `assets/notebook.css` at `STYLE_PROVIDER_PRIORITY_APPLICATION + 2`, sync `gtk-enable-animations` with `Reduce motion`, switch Bottom-docked grip to `NorthWest`, attach `win.new` to All Notes, and sync open session pins on `ManagerChange::Pin`. Updated `dragNote` in `examples/macos-prototype/panel.m` to anchor Bottom `NorthWest` resizes to `NSMaxX(start)` and clamp detached/Left/Top widening at `NSMaxX(work)` without shifting `x` left.
+
+Local Linux static checks and the single `shortcut_modifiers_reject_altgr_super_and_unexpected_shift` unit test are recorded in the Phase 6A handoff. Native strip visuals (6B), strip timing and motion (6C), startup/bundle packaging (6D), and Apple Silicon build and runtime verification (6E) remain pending.
+
 ## Phase 5 design baseline
 
 [SPEC.md](SPEC.md) records the Linux and Windows design after phases 1 through 5. Keep the inline footer, pink Playful controls, six theme treatments and current strip measurements as the reference for parity work.

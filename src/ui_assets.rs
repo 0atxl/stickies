@@ -15,7 +15,7 @@ unsafe extern "C" {
 
 fn register_font_path(path: &Path, name: &str) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "windows")]
-    let gdi_ok = {
+    let native_ok = {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Graphics::Gdi::{AddFontResourceExW, FR_PRIVATE};
         let wide: Vec<u16> = path
@@ -29,20 +29,16 @@ fn register_font_path(path: &Path, name: &str) -> Result<(), Box<dyn std::error:
     let pango_ok = pangocairo::FontMap::default().add_font_file(path).is_ok();
 
     #[cfg(target_os = "linux")]
-    {
+    let native_ok = {
         let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
-        let fc_ok =
-            unsafe { FcConfigAppFontAddFile(FcConfigGetCurrent(), c_path.as_ptr().cast()) } != 0;
-        if !pango_ok && !fc_ok {
-            return Err(format!("could not register font {name}").into());
-        }
-    }
+        unsafe { FcConfigAppFontAddFile(FcConfigGetCurrent(), c_path.as_ptr().cast()) != 0 }
+    };
 
-    #[cfg(target_os = "windows")]
-    {
-        if !pango_ok && !gdi_ok {
-            return Err(format!("could not register font {name}").into());
-        }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    let native_ok = false;
+
+    if !pango_ok && !native_ok {
+        return Err(format!("could not register font {name}").into());
     }
 
     Ok(())

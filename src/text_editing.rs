@@ -255,11 +255,27 @@ pub fn bind_history(view: &gtk::TextView, session: impl Fn() -> Option<Rc<NoteSe
     view.add_controller(keys);
 }
 
+pub(crate) const PRIMARY_MODIFIER: gtk::gdk::ModifierType = if cfg!(target_os = "macos") {
+    gtk::gdk::ModifierType::META_MASK
+} else {
+    gtk::gdk::ModifierType::CONTROL_MASK
+};
+
 fn shortcut_modifiers_ok(modifiers: gtk::gdk::ModifierType, allow_shift: bool) -> bool {
-    let disallowed = gtk::gdk::ModifierType::ALT_MASK
+    shortcut_modifiers_ok_for(modifiers, allow_shift, PRIMARY_MODIFIER)
+}
+
+fn shortcut_modifiers_ok_for(
+    modifiers: gtk::gdk::ModifierType,
+    allow_shift: bool,
+    primary: gtk::gdk::ModifierType,
+) -> bool {
+    let all_primary_like = gtk::gdk::ModifierType::CONTROL_MASK
+        | gtk::gdk::ModifierType::ALT_MASK
         | gtk::gdk::ModifierType::SUPER_MASK
         | gtk::gdk::ModifierType::META_MASK;
-    modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
+    let disallowed = all_primary_like.difference(primary);
+    modifiers.contains(primary)
         && !modifiers.intersects(disallowed)
         && (allow_shift || !modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK))
 }
@@ -870,17 +886,17 @@ mod tests {
             mark: Mark::Underline,
         }];
         assert_eq!(spans(&session.body), expected);
-        assert!(!key(gtk::gdk::Key::f, gtk::gdk::ModifierType::CONTROL_MASK));
+        assert!(!key(gtk::gdk::Key::f, PRIMARY_MODIFIER));
 
         session.body.insert(&mut iter(&session.body, 8), "é");
         assert_eq!(spans(&session.body)[0].end, 11);
-        assert!(key(gtk::gdk::Key::z, gtk::gdk::ModifierType::CONTROL_MASK));
+        assert!(key(gtk::gdk::Key::z, PRIMARY_MODIFIER));
         assert_eq!(spans(&session.body), expected);
-        assert!(key(gtk::gdk::Key::z, gtk::gdk::ModifierType::CONTROL_MASK));
+        assert!(key(gtk::gdk::Key::z, PRIMARY_MODIFIER));
         assert!(spans(&session.body).is_empty());
         assert!(key(
             gtk::gdk::Key::z,
-            gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK
+            PRIMARY_MODIFIER | gtk::gdk::ModifierType::SHIFT_MASK
         ));
         assert_eq!(spans(&session.body), expected);
         session.body.place_cursor(&iter(&session.body, 8));
@@ -910,12 +926,12 @@ mod tests {
             .body
             .select_range(&iter(&session.body, 0), &iter(&session.body, 8));
         for key_name in [gtk::gdk::Key::b, gtk::gdk::Key::i, gtk::gdk::Key::u] {
-            assert!(key(key_name, gtk::gdk::ModifierType::CONTROL_MASK));
+            assert!(key(key_name, PRIMARY_MODIFIER));
         }
         assert_eq!(spans(&session.body).len(), 3);
-        assert!(key(gtk::gdk::Key::z, gtk::gdk::ModifierType::CONTROL_MASK));
+        assert!(key(gtk::gdk::Key::z, PRIMARY_MODIFIER));
         assert_eq!(spans(&session.body).len(), 2);
-        assert!(key(gtk::gdk::Key::y, gtk::gdk::ModifierType::CONTROL_MASK));
+        assert!(key(gtk::gdk::Key::y, PRIMARY_MODIFIER));
         assert_eq!(spans(&session.body).len(), 3);
         assert!(session.flush());
         // Selecting only the checkbox prefix toggles its formatting both ways.
@@ -964,6 +980,41 @@ mod tests {
         assert!(!shortcut_modifiers_ok(
             ModifierType::CONTROL_MASK | ModifierType::META_MASK,
             false
+        ));
+        assert!(shortcut_modifiers_ok_for(
+            ModifierType::META_MASK,
+            false,
+            ModifierType::META_MASK
+        ));
+        assert!(shortcut_modifiers_ok_for(
+            ModifierType::META_MASK | ModifierType::SHIFT_MASK,
+            true,
+            ModifierType::META_MASK
+        ));
+        assert!(!shortcut_modifiers_ok_for(
+            ModifierType::META_MASK | ModifierType::SHIFT_MASK,
+            false,
+            ModifierType::META_MASK
+        ));
+        assert!(!shortcut_modifiers_ok_for(
+            ModifierType::CONTROL_MASK,
+            false,
+            ModifierType::META_MASK
+        ));
+        assert!(!shortcut_modifiers_ok_for(
+            ModifierType::META_MASK | ModifierType::CONTROL_MASK,
+            false,
+            ModifierType::META_MASK
+        ));
+        assert!(!shortcut_modifiers_ok_for(
+            ModifierType::META_MASK | ModifierType::ALT_MASK,
+            true,
+            ModifierType::META_MASK
+        ));
+        assert!(!shortcut_modifiers_ok_for(
+            ModifierType::META_MASK | ModifierType::SUPER_MASK,
+            false,
+            ModifierType::META_MASK
         ));
     }
 

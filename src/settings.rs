@@ -144,7 +144,9 @@ impl PositionControls {
         let move_button = gtk::Button::with_label("Reposition");
         move_button.set_halign(gtk::Align::Start);
         move_button.add_css_class("reposition-button");
-        position.append(&move_button);
+        if !cfg!(target_os = "macos") {
+            position.append(&move_button);
+        }
         section(&root, "Position", &position);
         let layouts = choices(&["Classic", "Stacked"], 0);
         section(&root, "Tabs", &layouts.0);
