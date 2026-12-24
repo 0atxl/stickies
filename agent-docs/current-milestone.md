@@ -4,6 +4,14 @@ The active milestone is reliability, Wayland verification, and release finishing
 
 [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) tracks remaining roadmap work. Further test execution requires separate authorization under [AGENTS.md](../AGENTS.md).
 
+## Phase 6D startup, Spaces, and relocatable macOS packaging
+
+Promoted the macOS target from `examples/macos-prototype/` into `src/bin/stickies-macos.rs` and `src/macos/panel.m`, set `default-run = "stickies"` in `Cargo.toml`, and updated `build.rs` to compile `panel.m` with `-mmacosx-version-min` (defaulting to `14.0`), `-O2` in release builds, and `cargo:rustc-link-arg-bin=stickies-macos`. Switched identity to `Stickies.app`, `dev.stickies.Stickies`, and `~/Library/Application Support/Stickies` without prototype migration.
+
+Matched mainline startup behavior: `Config::default()` (`Playful Clean`, `4` notes, `Bar`, `Classic`), no `"Scratch"` seed, invalid-config fallback that refuses overwriting in Settings, transactional legacy `font`/`paper` migration, non-short-circuiting quit flush across docked/detached/All Notes, single-instance lock handoff via `NSDistributedNotificationCenter` (opening All Notes on the running instance), and native `NSAlert` startup error dialogs. Added `configure_bundle_env()` for relocatable `XDG_DATA_DIRS`, `GTK_DATA_PREFIX`, `GTK_EXE_PREFIX`, `GSK_RENDERER`, and rewritten `loaders.cache`.
+
+Updated `src/macos/panel.m` for nil-screen guards, notch top safe-area clamping, live `collectionBehavior` updates driven by `hide_in_fullscreen`, `NSApplicationDidChangeScreenParametersNotification` re-clamping, and GCD `DISPATCH_SOURCE_TYPE_SIGNAL` handlers for `SIGTERM`, `SIGINT`, and `SIGHUP`. Added `packaging/macos/Info.plist.in`, `packaging/macos/entitlements.plist`, `packaging/macos.md`, `scripts/prepare-macos-notices.py`, and `scripts/package-macos.sh` (Mach-O `@rpath` bundling, zero external path checks, LGPL/Rust/font notices, inside-out signing with optional Developer ID/notarization and ad-hoc fallback). Renamed the `packages.yml` input and job from `macos_prototype` to `macos`. Interactive Apple Silicon verification (6E) remains pending.
+
 ## Phase 6C strip motion and lifecycle
 
 Updated `examples/macos-prototype/panel.m`, `examples/macos-prototype/main.rs`, and `src/editor.rs` to match mainline strip timing and interaction lifecycle: `140 ms` hover reveal delay, `350 ms` leave grace (deferred if leaving mid-reveal, reversed on re-enter mid-collapse), `160 ms` reveal and `110 ms` collapse `EaseOutCubic` slide and cross-fade driven by `CADisplayLink` (zero idle CPU, respecting `Reduce motion` and macOS system Reduce Motion), and a `120 ms` exponential hover follower for Classic pull-out and Stacked wave magnification with sticky `frontTab` paint ordering.

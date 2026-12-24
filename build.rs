@@ -22,16 +22,27 @@ fn main() {
     assert!(status.success(), "could not compile UI resources");
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        let panel = "examples/macos-prototype/panel.m";
+        let panel = "src/macos/panel.m";
         println!("cargo:rerun-if-changed={panel}");
+        println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+        let deployment_target = std::env::var("MACOSX_DEPLOYMENT_TARGET")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "14.0".to_owned());
         let object = target.with_file_name("panel.o");
         let flags = std::process::Command::new("pkg-config")
             .args(["--cflags", "gtk4"])
             .output()
             .expect("pkg-config is required");
         assert!(flags.status.success(), "missing GTK4 development headers");
-        let status = std::process::Command::new("xcrun")
-            .args(["clang", "-fobjc-arc", "-Wall", "-c", panel, "-o"])
+        let mut command = std::process::Command::new("xcrun");
+        command.args(["clang", "-fobjc-arc", "-Wall"]);
+        command.arg(format!("-mmacosx-version-min={deployment_target}"));
+        if std::env::var("PROFILE").as_deref() == Ok("release") {
+            command.arg("-O2");
+        }
+        let status = command
+            .args(["-c", panel, "-o"])
             .arg(&object)
             .args(
                 std::str::from_utf8(&flags.stdout)
@@ -41,6 +52,9 @@ fn main() {
             .status()
             .expect("Xcode command line tools are required");
         assert!(status.success(), "could not compile the AppKit edge panel");
-        println!("cargo:rustc-link-arg-examples={}", object.display());
+        println!(
+            "cargo:rustc-link-arg-bin=stickies-macos={}",
+            object.display()
+        );
     }
 }

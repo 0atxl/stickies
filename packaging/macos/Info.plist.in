@@ -3,26 +3,25 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>dev.stickies.EdgePrototype</string>
+    <string>dev.stickies.Stickies</string>
     <key>CFBundleName</key>
-    <string>Stickies Edge Prototype</string>
+    <string>Stickies</string>
+    <key>CFBundleDisplayName</key>
+    <string>Stickies</string>
     <key>CFBundleExecutable</key>
-    <string>macos-prototype</string>
+    <string>Stickies</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>@VERSION@</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>LSUIElement</key>
     <true/>
     <key>LSMinimumSystemVersion</key>
-    <string>15.0</string>
-    <key>LSEnvironment</key>
-    <dict>
-        <key>GSK_RENDERER</key>
-        <string>cairo</string>
-        <key>XDG_DATA_DIRS</key>
-        <string>/opt/homebrew/share:/usr/local/share:/usr/share</string>
-    </dict>
+    <string>14.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>ATSApplicationFontsPath</key>

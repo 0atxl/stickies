@@ -2,10 +2,14 @@
 #import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <dispatch/dispatch.h>
 #include <stdbool.h>
 #include <math.h>
+#include <signal.h>
 #include <gtk/gtk.h>
 #include <gdk/macos/gdkmacos.h>
+
+static NSString *const StickiesActivateNotification = @"dev.stickies.Stickies.Activate";
 
 bool stickies_login_enabled(void) {
     return SMAppService.mainAppService.status == SMAppServiceStatusEnabled;
@@ -115,6 +119,8 @@ static gboolean clickControl(gpointer data) {
 static NSSize minimumNote, maximumNote;
 static BOOL queueGridPress(NSEvent *event);
 static void saveFrame(GtkWidget *widget, gpointer data);
+static gboolean positionWindow(GtkWidget *widget, GdkFrameClock *clock, gpointer data);
+static void refreshStripGeometry(void);
 
 static const CGFloat depth = 22;
 static const CGFloat expandedThickness = 34, endPad = 8;
@@ -197,8 +203,30 @@ static BOOL horizontalStrip(void) {
     return dockEdge == NSMinYEdge || dockEdge == NSMaxYEdge;
 }
 
-static NSRect noteArea(NSScreen *screen, BOOL docked) {
+static NSScreen *stripScreen(void) {
+    return NSScreen.screens.firstObject ?: NSScreen.mainScreen;
+}
+
+static NSRect screenWorkRect(NSScreen *screen) {
+    if (!screen) return NSMakeRect(0, 0, 1280, 800);
     NSRect work = screen.visibleFrame;
+    CGFloat safeTop = NSMaxY(screen.frame) - screen.safeAreaInsets.top;
+    if (NSMaxY(work) > safeTop)
+        work.size.height = MAX(0, safeTop - NSMinY(work));
+    return work;
+}
+
+static NSWindowCollectionBehavior stripCollectionBehavior(BOOL hideFullscreen) {
+    NSWindowCollectionBehavior behavior =
+        NSWindowCollectionBehaviorCanJoinAllSpaces |
+        NSWindowCollectionBehaviorStationary |
+        NSWindowCollectionBehaviorIgnoresCycle;
+    if (!hideFullscreen) behavior |= NSWindowCollectionBehaviorFullScreenAuxiliary;
+    return behavior;
+}
+
+static NSRect noteArea(NSScreen *screen, BOOL docked) {
+    NSRect work = screenWorkRect(screen ?: stripScreen());
     if (!docked) return work;
     NSRect stripArea, available;
     NSDivideRect(work, &stripArea, &available, depth + 6, dockEdge);
@@ -206,9 +234,11 @@ static NSRect noteArea(NSScreen *screen, BOOL docked) {
 }
 
 static NSSize boundedNoteSize(NSSize size, NSScreen *screen, BOOL docked) {
-    NSRect work = noteArea(screen, docked);
-    CGFloat maxW = MIN(maximumNote.width, MIN(NSWidth(screen.frame) - 48, NSWidth(work)));
-    CGFloat maxH = MIN(maximumNote.height, MIN(NSHeight(screen.frame) - 48, NSHeight(work)));
+    NSScreen *resolved = screen ?: stripScreen();
+    NSRect frame = resolved ? resolved.frame : NSMakeRect(0, 0, 1280, 800);
+    NSRect work = noteArea(resolved, docked);
+    CGFloat maxW = MIN(maximumNote.width, MIN(NSWidth(frame) - 48, NSWidth(work)));
+    CGFloat maxH = MIN(maximumNote.height, MIN(NSHeight(frame) - 48, NSHeight(work)));
     return NSMakeSize(MAX(minimumNote.width, MIN(maxW, size.width)),
                       MAX(minimumNote.height, MIN(maxH, size.height)));
 }
@@ -221,7 +251,7 @@ static void dragNote(GtkWidget *grip, GtkWidget *edge, NSRect start, NSPoint ori
     if (!window) return;
     NSPoint point = NSEvent.mouseLocation;
     CGFloat dx = round(point.x - origin.x), dy = round(point.y - origin.y);
-    NSScreen *screen = window.screen ?: NSScreen.mainScreen;
+    NSScreen *screen = window.screen ?: stripScreen();
     NSRect work = noteArea(screen, note == edge);
     if (gtk_widget_has_css_class(grip, "note-drag-handle")) {
         // Keep the title grip reachable on the current display.
@@ -544,6 +574,7 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
     NSStatusItem *statusItem;
     EventHotKeyRef hotKey;
     EventHandlerRef hotKeyHandler;
+    dispatch_source_t signalSources[3];
     GtkWidget *pressed;
     BOOL dragging;
     BOOL gridPressed;
@@ -679,6 +710,28 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
                                            selector:@selector(applicationResignedActive:)
                                                name:NSApplicationDidResignActiveNotification
                                              object:self];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(screenParametersChanged:)
+                                               name:NSApplicationDidChangeScreenParametersNotification
+                                             object:nil];
+    [NSDistributedNotificationCenter.defaultCenter addObserver:self
+                                                      selector:@selector(handleExternalActivate:)
+                                                          name:StickiesActivateNotification
+                                                        object:nil];
+    const int signals[3] = {SIGTERM, SIGINT, SIGHUP};
+    for (int i = 0; i < 3; i++) {
+        signal(signals[i], SIG_IGN);
+        dispatch_source_t source = dispatch_source_create(
+            DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)signals[i], 0, dispatch_get_main_queue());
+        if (source) {
+            dispatch_source_set_event_handler(source, ^{
+                g_idle_add_full(G_PRIORITY_DEFAULT, runCommand, "quit", NULL);
+                g_main_context_wakeup(NULL);
+            });
+            dispatch_resume(source);
+            signalSources[i] = source;
+        }
+    }
 }
 
 - (void)applicationResignedActive:(NSNotification *)notification {
@@ -687,7 +740,51 @@ static OSStatus hotKeyPressed(EventHandlerCallRef handler, EventRef event, void 
     gridPressed = NO;
 }
 
+- (void)handleExternalActivate:(NSNotification *)notification {
+    g_idle_add_full(G_PRIORITY_DEFAULT, runCommand, "all", NULL);
+    g_main_context_wakeup(NULL);
+}
+
+- (void)screenParametersChanged:(NSNotification *)notification {
+    refreshStripGeometry();
+    if (!self.note) return;
+    if (gtk_widget_get_mapped(self.note))
+        positionWindow(self.note, NULL, NULL);
+    GtkApplication *application = gtk_window_get_application(GTK_WINDOW(self.note));
+    if (!application) return;
+    for (GList *w = gtk_application_get_windows(application); w; w = w->next) {
+        GtkWidget *widget = GTK_WIDGET(w->data);
+        if (widget == self.note || !gtk_widget_get_mapped(widget)) continue;
+        NSWindow *window = nativeWindow(widget);
+        if (!window || [window isMiniaturized]) continue;
+        NSRect work = noteArea(window.screen ?: stripScreen(), NO);
+        NSRect frame = window.frame;
+        CGFloat width = MIN(NSWidth(frame), NSWidth(work));
+        CGFloat height = MIN(NSHeight(frame), NSHeight(work));
+        CGFloat x = MAX(NSMinX(work), MIN(NSMinX(frame), NSMaxX(work) - width));
+        CGFloat y = MIN(NSMaxY(work) - height, MAX(NSMinY(frame), NSMinY(work)));
+        NSRect clamped = NSMakeRect(x, y, width, height);
+        if (!NSEqualRects(clamped, frame)) {
+            if (width != NSWidth(frame) || height != NSHeight(frame))
+                gtk_window_set_default_size(GTK_WINDOW(widget), (int)width, (int)height);
+            [window setFrame:clamped display:NO];
+        }
+    }
+}
+
 - (void)removeMenu {
+    for (int i = 0; i < 3; i++) {
+        if (signalSources[i]) {
+            dispatch_source_cancel(signalSources[i]);
+            signalSources[i] = nil;
+        }
+    }
+    [NSDistributedNotificationCenter.defaultCenter removeObserver:self
+                                                             name:StickiesActivateNotification
+                                                           object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self
+                                                  name:NSApplicationDidChangeScreenParametersNotification
+                                                object:nil];
     [NSNotificationCenter.defaultCenter removeObserver:self
                                                   name:NSApplicationDidResignActiveNotification
                                                 object:self];
@@ -910,8 +1007,7 @@ static gboolean runCommand(gpointer data) {
     CGFloat inset = stacked ? stackInset : classicInset;
     NSInteger rawVisible = [self.model[@"visible_notes"] integerValue];
     NSInteger visibleNotes = MAX(1, rawVisible > 0 ? rawVisible : 4);
-    NSScreen *screenObj = NSScreen.screens.firstObject ?: NSScreen.mainScreen;
-    NSRect screen = screenObj ? screenObj.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    NSRect screen = screenWorkRect(stripScreen());
     CGFloat span = horizontalStrip() ? NSWidth(screen) : NSHeight(screen);
     CGFloat reserved = (visibleNotes - 1) * gap + 2 * inset + groupGap + 3 * depth + 36;
     if (!horizontalStrip()) {
@@ -958,8 +1054,7 @@ static gboolean runCommand(gpointer data) {
 
 // Offset zero is left or top. The visible frame excludes the menu bar and Dock.
 - (NSRect)targetFrameForExpanded:(BOOL)expanded {
-    NSScreen *screenObj = NSScreen.screens.firstObject ?: NSScreen.mainScreen;
-    NSRect screen = screenObj ? screenObj.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    NSRect screen = screenWorkRect(stripScreen());
     BOOL tag = [self.model[@"tag"] boolValue];
     CGFloat contentLength = [self contentLengthForExpanded:expanded];
     CGFloat pad = expanded ? endPad : (tag ? tagEndPad : barEndPad);
@@ -1001,8 +1096,7 @@ static gboolean runCommand(gpointer data) {
 - (void)positionUndo {
     if (!self.toast) return;
     NSRect frame = self.window.frame;
-    NSScreen *screenObj = NSScreen.screens.firstObject ?: NSScreen.mainScreen;
-    NSRect work = screenObj ? screenObj.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    NSRect work = screenWorkRect(stripScreen());
     NSSize size = self.toast.frame.size;
     CGFloat x = NSMidX(frame) - size.width / 2;
     CGFloat y = NSMidY(frame) - size.height / 2;
@@ -1067,6 +1161,8 @@ static gboolean runCommand(gpointer data) {
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
     toast.level = NSFloatingWindowLevel;
+    BOOL hideFullscreen = self.model[@"hide_fullscreen"] ? [self.model[@"hide_fullscreen"] boolValue] : YES;
+    toast.collectionBehavior = stripCollectionBehavior(hideFullscreen);
     toast.hidesOnDeactivate = NO;
     toast.opaque = NO;
     toast.backgroundColor = NSColor.clearColor;
@@ -1783,8 +1879,7 @@ static gboolean runCommand(gpointer data) {
 }
 
 - (CGFloat)markerAlongInExpanded {
-    NSScreen *screenObj = NSScreen.screens.firstObject ?: NSScreen.mainScreen;
-    NSRect screen = screenObj ? screenObj.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    NSRect screen = screenWorkRect(stripScreen());
     CGFloat span = horizontalStrip() ? NSWidth(screen) : NSHeight(screen);
     CGFloat collapsedLen = [self contentLengthForExpanded:NO];
     CGFloat expandedLen = [self contentLengthForExpanded:YES];
@@ -1975,6 +2070,17 @@ static BOOL queueGridPress(NSEvent *event) {
     return YES;
 }
 
+static void refreshStripGeometry(void) {
+    if (!strip) return;
+    strip.cachedHorizWidth = 0;
+    NSRect frame = [strip targetFrameForExpanded:strip.expanded];
+    if (strip.window && !NSEqualRects(frame, strip.window.frame))
+        [strip.window setFrame:frame display:YES];
+    [strip updateTrackingAreas];
+    [strip positionUndo];
+    strip.needsDisplay = YES;
+}
+
 void stickies_collapse_strip(bool suppress) {
     if (!strip) return;
     [strip collapseWithSuppress:suppress];
@@ -1986,8 +2092,6 @@ void stickies_focus_window(GtkWindow *window) {
         [strip collapseWithSuppress:YES];
     [app focusEditorWindow:nativeWindow(GTK_WIDGET(window))];
 }
-
-static gboolean positionWindow(GtkWidget *widget, GdkFrameClock *clock, gpointer data);
 
 void stickies_show_undo(uint64_t noteID) {
     [strip showUndo:noteID];
@@ -2013,6 +2117,13 @@ void stickies_set_tabs(const uint8_t *bytes, size_t length) {
         toastView.look = lookFromModel(model);
         toastView.needsDisplay = YES;
     }
+    BOOL hideFullscreen = model[@"hide_fullscreen"] ? [model[@"hide_fullscreen"] boolValue] : YES;
+    NSWindowCollectionBehavior behavior = stripCollectionBehavior(hideFullscreen);
+    if (panel && panel.collectionBehavior != behavior) panel.collectionBehavior = behavior;
+    if (strip.toast && strip.toast.collectionBehavior != behavior)
+        strip.toast.collectionBehavior = behavior;
+    if (strip.fadingToast && strip.fadingToast.collectionBehavior != behavior)
+        strip.fadingToast.collectionBehavior = behavior;
     NSRect frame = [strip targetFrameForExpanded:strip.expanded];
     if (!NSEqualRects(frame, strip.window.frame)) [strip.window setFrame:frame display:YES];
     [strip updateTrackingAreas];
@@ -2032,7 +2143,7 @@ static void clearFrame(GtkWidget *note) {
     window.hasShadow = NO;
 }
 
-// Store only window geometry in the prototype's preferences. Detached
+// Store only window geometry in Stickies preferences. Detached
 // windows use the stable database ID, never the note title or contents.
 static NSString *frameKey(GtkWidget *widget) {
     const char *key = g_object_get_data(G_OBJECT(widget), "stickies-frame-key");
@@ -2066,7 +2177,7 @@ static NSScreen *screenForFrame(NSRect frame, BOOL docked) {
         for (NSScreen *screen in NSScreen.screens)
             if (NSPointInRect(center, screen.frame)) return screen;
     }
-    return NSScreen.screens.firstObject;
+    return stripScreen();
 }
 
 #if GTK_CHECK_VERSION(4, 24, 0)
@@ -2131,7 +2242,7 @@ static void watchFrame(GtkWindow *window, char *key) {
     if (NSIsEmptyRect(frame)) return;
     BOOL docked = widget == ((StickiesApplication *)NSApp).note;
     NSScreen *screen = screenForFrame(frame, docked);
-    NSRect work = screen.visibleFrame;
+    NSRect work = screenWorkRect(screen);
     NSSize size = frame.size;
     if (gtk_widget_has_css_class(widget, "note-window")) {
         size = boundedNoteSize(size, screen, docked);
@@ -2276,6 +2387,42 @@ void stickies_watch_manager(GtkWindow *window) {
     g_signal_connect_after(window, "unmap", G_CALLBACK(onUnmap), NULL);
 }
 
+void stickies_activate_existing(const char *bundleID) {
+    [NSDistributedNotificationCenter.defaultCenter
+        postNotificationName:StickiesActivateNotification
+                      object:nil
+                    userInfo:nil
+          deliverImmediately:YES];
+    if (!bundleID) return;
+    NSString *identifier = [NSString stringWithUTF8String:bundleID];
+    if (!identifier.length) return;
+    pid_t current = NSRunningApplication.currentApplication.processIdentifier;
+    NSArray<NSRunningApplication *> *matches =
+        [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier];
+    for (NSRunningApplication *app in matches) {
+        if (app.processIdentifier != current) {
+            [app activateWithOptions:0];
+            break;
+        }
+    }
+}
+
+void stickies_show_error(const char *title, const char *detail) {
+    StickiesApplication *app = (StickiesApplication *)[StickiesApplication sharedApplication];
+    app.editingRequested = YES;
+    [app activate];
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.alertStyle = NSAlertStyleCritical;
+    NSString *message = title ? [NSString stringWithUTF8String:title] : nil;
+    alert.messageText = message ?: @"Stickies could not start";
+    if (detail && detail[0] != '\0') {
+        NSString *informative = [NSString stringWithUTF8String:detail];
+        if (informative) alert.informativeText = informative;
+    }
+    [alert addButtonWithTitle:@"OK"];
+    [alert runModal];
+}
+
 void stickies_set_note(GtkWindow *note) {
     StickiesApplication *app = (StickiesApplication *)NSApp;
     if (!note) {
@@ -2311,9 +2458,10 @@ void stickies_set_note(GtkWindow *note) {
     g_signal_connect_after(note, "unmap", G_CALLBACK(onUnmap), NULL);
     g_signal_connect_after(note, "hide", G_CALLBACK(releaseHiddenSurface), NULL);
     panel = [[EdgePanel alloc] initWithContentRect:NSMakeRect(0, 0, barWindowThickness, 44 + 2 * barEndPad)
-                                       styleMask:NSWindowStyleMaskBorderless
+                                       styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                          backing:NSBackingStoreBuffered defer:NO];
     panel.level = NSFloatingWindowLevel;
+    panel.collectionBehavior = stripCollectionBehavior(YES);
     panel.hidesOnDeactivate = NO;
     panel.opaque = NO;
     panel.backgroundColor = NSColor.clearColor;

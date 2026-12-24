@@ -1,39 +1,39 @@
 //! Persistent Mac notes in an edge editor and movable note windows.
 #![allow(dead_code)]
 
-#[path = "../../src/app.rs"]
+#[path = "../app.rs"]
 mod app;
-#[path = "../../src/appearance.rs"]
+#[path = "../appearance.rs"]
 mod appearance;
-#[path = "../../src/checklist.rs"]
+#[path = "../checklist.rs"]
 mod checklist;
-#[path = "../../src/config.rs"]
+#[path = "../config.rs"]
 mod config;
-#[path = "../../src/edge_surface.rs"]
+#[path = "../edge_surface.rs"]
 pub mod edge_surface;
-#[path = "../../src/edit_history.rs"]
+#[path = "../edit_history.rs"]
 mod edit_history;
-#[path = "../../src/editor.rs"]
+#[path = "../editor.rs"]
 mod editor;
-#[path = "../../src/manager.rs"]
+#[path = "../manager.rs"]
 mod manager;
-#[path = "../../src/motion.rs"]
+#[path = "../motion.rs"]
 mod motion;
-#[path = "../../src/note_controls.rs"]
+#[path = "../note_controls.rs"]
 mod note_controls;
-#[path = "../../src/note_session.rs"]
+#[path = "../note_session.rs"]
 mod note_session;
-#[path = "../../src/note_text.rs"]
+#[path = "../note_text.rs"]
 mod note_text;
-#[path = "../../src/notebook.rs"]
+#[path = "../notebook.rs"]
 mod notebook;
-#[path = "../../src/settings.rs"]
+#[path = "../settings.rs"]
 mod settings;
-#[path = "../../src/storage.rs"]
+#[path = "../storage.rs"]
 mod storage;
-#[path = "../../src/text_editing.rs"]
+#[path = "../text_editing.rs"]
 mod text_editing;
-#[path = "../../src/ui_assets.rs"]
+#[path = "../ui_assets.rs"]
 mod ui_assets;
 
 use app::NoteId;
@@ -45,6 +45,28 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
 };
+
+const APPLICATION_ID: &str = "dev.stickies.Stickies";
+const APP_NAME: &str = "Stickies";
+
+struct StartupError {
+    title: String,
+    detail: String,
+}
+
+impl StartupError {
+    fn new(title: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            detail: detail.into(),
+        }
+    }
+}
+
+enum StartOutcome {
+    Started,
+    AlreadyRunning,
+}
 
 #[cfg(target_os = "macos")]
 #[link(name = "Cocoa", kind = "framework")]
@@ -65,6 +87,76 @@ unsafe extern "C" {
     fn stickies_watch_manager(window: *mut gtk::ffi::GtkWindow);
     fn stickies_set_note(window: *mut gtk::ffi::GtkWindow);
     fn stickies_reply_to_quit(accepted: bool);
+    fn stickies_activate_existing(bundle_id: *const std::ffi::c_char);
+    fn stickies_show_error(title: *const std::ffi::c_char, detail: *const std::ffi::c_char);
+}
+
+#[cfg(target_os = "macos")]
+fn show_startup_error(error: &StartupError) {
+    let title = std::ffi::CString::new(error.title.replace('\0', "")).unwrap_or_default();
+    let detail = std::ffi::CString::new(error.detail.replace('\0', "")).unwrap_or_default();
+    unsafe {
+        stickies_show_error(title.as_ptr(), detail.as_ptr());
+    }
+}
+
+fn configure_bundle_env() {
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let Some(contents) = executable.parent().and_then(std::path::Path::parent) else {
+        return;
+    };
+    let resources = contents.join("Resources");
+    if !resources.is_dir() {
+        return;
+    }
+    // SAFETY: Called once at the very start of main() before GTK, AppKit, or
+    // any background threads are initialized.
+    unsafe {
+        if std::env::var_os("GSK_RENDERER").is_none() {
+            std::env::set_var("GSK_RENDERER", "cairo");
+        }
+        let share = resources.join("share");
+        if share.is_dir() {
+            std::env::set_var("XDG_DATA_DIRS", &share);
+            std::env::set_var("GTK_DATA_PREFIX", &resources);
+            std::env::set_var("GTK_EXE_PREFIX", &resources);
+        }
+    }
+    let pixbuf_dir = resources.join("lib/gdk-pixbuf-2.0");
+    let template = pixbuf_dir.join("loaders.cache.in");
+    let loaders_dir = pixbuf_dir.join("loaders");
+    if template.is_file() && loaders_dir.is_dir() {
+        match write_loader_cache(&template, &loaders_dir) {
+            Ok(cache_path) => {
+                // SAFETY: Still single-threaded before GTK/AppKit startup.
+                unsafe {
+                    std::env::set_var("GDK_PIXBUF_MODULE_FILE", cache_path);
+                }
+            }
+            Err(error) => eprintln!("Could not prepare GdkPixbuf loader cache: {error}"),
+        }
+    }
+}
+
+fn write_loader_cache(
+    template_path: &std::path::Path,
+    loaders_dir: &std::path::Path,
+) -> std::io::Result<PathBuf> {
+    let template = std::fs::read_to_string(template_path)?;
+    let escaped = loaders_dir
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let rendered = template.replace("@BUNDLE_LOADERS_DIR@", &escaped);
+    let cache_dir = glib::user_cache_dir().join("stickies");
+    std::fs::create_dir_all(&cache_dir)?;
+    let cache_path = cache_dir.join("loaders.cache");
+    let tmp_path = cache_dir.join("loaders.cache.tmp");
+    std::fs::write(&tmp_path, rendered)?;
+    std::fs::rename(&tmp_path, &cache_path)?;
+    Ok(cache_path)
 }
 
 // Avoid clipped strokes on small Inter labels at 1x.
@@ -99,9 +191,13 @@ fn apply_motion_preference(reduced_motion: bool) {
     }
 }
 
-fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error>> {
-    adw::init()?;
-    gio::resources_register_include!("stickies.gresource")?;
+fn setup(application: &gtk::Application) -> Result<StartOutcome, StartupError> {
+    adw::init().map_err(|error| {
+        StartupError::new("Stickies could not initialize the UI", error.to_string())
+    })?;
+    gio::resources_register_include!("stickies.gresource").map_err(|error| {
+        StartupError::new("Stickies could not load UI assets", error.to_string())
+    })?;
     #[cfg(target_os = "macos")]
     for (slot, (notebook, name)) in [
         (false, "plus"),
@@ -120,29 +216,82 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
             }
         }
     }
-    let dir = glib::home_dir().join("Library/Application Support/Stickies Prototype");
-    std::fs::create_dir_all(&dir)?;
+    let dir = glib::home_dir().join("Library/Application Support/Stickies");
+    std::fs::create_dir_all(&dir).map_err(|error| {
+        StartupError::new("Stickies could not open your notes", error.to_string())
+    })?;
     // Storage::open removes abandoned drafts. Never do that to another live editor.
     let lock = std::fs::File::options()
         .create(true)
         .append(true)
-        .open(dir.join("notes.lock"))?;
-    lock.try_lock()?;
-    let config_path = dir.join("config.toml");
-    if !config_path.try_exists()? {
-        config::Config {
-            playful_edges: config::PlayfulEdges::Wavy,
-            visible_notes: 5,
-            ..Default::default()
+        .open(dir.join("notes.lock"))
+        .map_err(|error| {
+            StartupError::new("Stickies could not open your notes", error.to_string())
+        })?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            #[cfg(target_os = "macos")]
+            unsafe {
+                stickies_activate_existing(c"dev.stickies.Stickies".as_ptr());
+            }
+            return Ok(StartOutcome::AlreadyRunning);
         }
-        .save(&config_path)?;
+        Err(std::fs::TryLockError::Error(error)) => {
+            return Err(StartupError::new(
+                "Stickies could not open your notes",
+                error.to_string(),
+            ));
+        }
     }
-    let config = config::Config::load(&config_path)?;
+    let display = gtk::gdk::Display::default()
+        .ok_or_else(|| StartupError::new("Stickies could not open a display", "No display"))?;
+    let config_path = dir.join("config.toml");
+    let (mut config, config_valid) = match config::Config::load(&config_path) {
+        Ok(config) => (config, true),
+        Err(error) => {
+            eprintln!("Stickies ignored invalid configuration: {error}");
+            (config::Config::default(), false)
+        }
+    };
+    let database = dir.join("notes.db");
+    let storage = Rc::new(storage::Storage::open(&database).map_err(|error| {
+        StartupError::new("Stickies could not open your notes", error.to_string())
+    })?);
+    if config_valid
+        && config
+            .legacy_note_defaults
+            .into_iter()
+            .any(|present| present)
+    {
+        storage
+            .migrate_note_defaults(
+                config.legacy_note_defaults[0].then_some(config.font),
+                config.legacy_note_defaults[1].then_some(config.paper),
+            )
+            .map_err(|error| {
+                StartupError::new(
+                    "Stickies could not preserve per-note appearance",
+                    error.to_string(),
+                )
+            })?;
+        config.font = config::Font::Theme;
+        config.paper = config::Paper::Plain;
+        config.legacy_note_defaults = [false; 2];
+        config.save(&config_path).map_err(|error| {
+            StartupError::new(
+                "Stickies could not update the configuration",
+                format!(
+                    "Note styles were preserved, but the old global defaults could not be removed: {error}"
+                ),
+            )
+        })?;
+    }
     apply_motion_preference(config.reduced_motion);
     let provider = gtk::CssProvider::new();
     appearance::apply(&provider, &config);
     gtk::style_context_add_provider_for_display(
-        &gtk::gdk::Display::default().ok_or("No display")?,
+        &display,
         &provider,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
@@ -153,7 +302,7 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
          window.note-window { background: transparent; box-shadow: none; border: none; outline: none; }",
     );
     gtk::style_context_add_provider_for_display(
-        &gtk::gdk::Display::default().ok_or("No display")?,
+        &display,
         &mac_style,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
     );
@@ -162,17 +311,11 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         "../../assets/notebook.css"
     )));
     gtk::style_context_add_provider_for_display(
-        &gtk::gdk::Display::default().ok_or("No display")?,
+        &display,
         &notebook_provider,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
     );
 
-    let database = dir.join("notes.db");
-    let first_launch = !database.try_exists()?;
-    let storage = Rc::new(storage::Storage::open(&database)?);
-    if first_launch {
-        storage.create_note("Scratch", "", app::NoteColor::Yellow)?;
-    }
     let window = gtk::ApplicationWindow::builder()
         .application(application)
         .decorated(false)
@@ -184,6 +327,7 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
     window.add_css_class("note-window");
     let book = Rc::new(Notebook {
         config: Rc::new(RefCell::new(config)),
+        config_valid,
         storage,
         window: window.clone(),
         current: RefCell::new(None),
@@ -195,7 +339,14 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
         config_path,
     });
     // Preload the first editor without presenting or activating a window.
-    if let Some(first) = book.storage.load_deck_notes(1, book.sort.get())?.pop() {
+    if let Some(first) = book
+        .storage
+        .load_deck_notes(1, book.sort.get())
+        .map_err(|error| {
+            StartupError::new("Stickies could not open your notes", error.to_string())
+        })?
+        .pop()
+    {
         book.attach(first.id);
     }
     let weak = Rc::downgrade(&book);
@@ -276,22 +427,30 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
     let quit = gio::SimpleAction::new("quit", None);
     let weak = Rc::downgrade(&book);
     quit.connect_activate(move |_, _| {
-        if let Some(book) = weak.upgrade()
-            && book.flush()
-            && book
+        let ok = if let Some(book) = weak.upgrade() {
+            let mut flushed = book.flush();
+            let detached: Vec<_> = book
                 .detached
                 .borrow()
                 .values()
-                .all(|note| note.editor.flush())
-            && book
-                .manager
-                .borrow()
-                .as_ref()
-                .is_none_or(manager::ManagerWindow::flush)
-            && let Some(app) = book.window.application()
-        {
-            app.quit();
+                .map(|note| note.editor.clone())
+                .collect();
+            for editor in detached {
+                flushed &= editor.flush();
+            }
+            if let Some(manager) = book.manager.borrow().as_ref() {
+                flushed &= manager.flush();
+            }
+            if flushed && let Some(app) = book.window.application() {
+                app.quit();
+                true
+            } else {
+                false
+            }
         } else {
+            false
+        };
+        if !ok {
             #[cfg(target_os = "macos")]
             unsafe {
                 stickies_reply_to_quit(false);
@@ -329,7 +488,7 @@ fn setup(application: &gtk::Application) -> Result<(), Box<dyn std::error::Error
             stickies_reply_to_quit(true);
         }
     });
-    Ok(())
+    Ok(StartOutcome::Started)
 }
 
 fn bind_escape(
@@ -411,6 +570,7 @@ struct Detached {
 struct Notebook {
     storage: Rc<storage::Storage>,
     config: Rc<RefCell<config::Config>>,
+    config_valid: bool,
     window: gtk::ApplicationWindow,
     current: RefCell<Option<Rc<editor::Editor>>>,
     detached: RefCell<HashMap<NoteId, Detached>>,
@@ -486,6 +646,7 @@ impl Notebook {
             "offset": config.marker_offset,
             "hover": config.edge_hover_enabled,
             "motion": !config.reduced_motion,
+            "hide_fullscreen": config.hide_in_fullscreen,
             "wavy": config.theme == config::Theme::Playful && !config.clean_playful(),
         })
         .to_string();
@@ -776,6 +937,9 @@ impl Notebook {
                     }),
                     settings: Rc::new(move |config| {
                         let book = settings.upgrade().ok_or("Stickies is closing")?;
+                        if !book.config_valid {
+                            return Err("The existing configuration is invalid. Correct it before saving settings; it has not been overwritten.".into());
+                        }
                         config
                             .save(&book.config_path)
                             .map_err(|err| err.to_string())?;
@@ -869,9 +1033,10 @@ impl Notebook {
 
 fn main() -> glib::ExitCode {
     if !cfg!(target_os = "macos") {
-        eprintln!("The AppKit edge prototype requires macOS.");
+        eprintln!("Stickies for macOS requires macOS.");
         return glib::ExitCode::FAILURE;
     }
+    configure_bundle_env();
     // Install our NSApplication before GTK opens the display on the main thread.
     #[cfg(target_os = "macos")]
     unsafe {
@@ -885,18 +1050,34 @@ fn main() -> glib::ExitCode {
     if let Err(error) = configure_fonts() {
         eprintln!("Using the default Mac fonts: {error}");
     }
-    glib::set_application_name("Stickies Edge Prototype");
+    glib::set_application_name(APP_NAME);
     let application = gtk::Application::builder()
-        .application_id("dev.stickies.EdgePrototype")
+        .application_id(APPLICATION_ID)
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
-    application.connect_activate(|application| {
-        if application.windows().is_empty()
-            && let Err(error) = setup(application)
-        {
-            eprintln!("Cannot start the edge prototype: {error}");
-            application.quit();
+    let startup_failed = Rc::new(Cell::new(false));
+    let failed = startup_failed.clone();
+    application.connect_activate(move |application| {
+        if application.windows().is_empty() {
+            match setup(application) {
+                Ok(StartOutcome::Started) => {}
+                Ok(StartOutcome::AlreadyRunning) => {
+                    application.quit();
+                }
+                Err(error) => {
+                    eprintln!("{}: {}", error.title, error.detail);
+                    #[cfg(target_os = "macos")]
+                    show_startup_error(&error);
+                    failed.set(true);
+                    application.quit();
+                }
+            }
         }
     });
-    application.run()
+    let exit = application.run();
+    if startup_failed.get() {
+        glib::ExitCode::FAILURE
+    } else {
+        exit
+    }
 }
