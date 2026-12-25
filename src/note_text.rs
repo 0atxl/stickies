@@ -20,6 +20,7 @@ mod imp {
             self.parent_constructed();
             self.obj()
                 .connect_buffer_notify(|view| view.imp().bind_buffer());
+            self.obj().connect_editable_notify(|view| view.queue_draw());
             self.bind_buffer();
         }
         fn dispose(&self) {
@@ -85,6 +86,7 @@ mod imp {
         fn snapshot_layer(&self, layer: gtk::TextViewLayer, snapshot: gtk::Snapshot) {
             self.parent_snapshot_layer(layer, snapshot.clone());
             if layer == gtk::TextViewLayer::BelowText {
+                super::placeholder(self.obj().upcast_ref(), &snapshot);
                 super::annotations(self.obj().upcast_ref(), &snapshot, true);
             } else if layer == gtk::TextViewLayer::AboveText {
                 super::decorate(self.obj().upcast_ref(), &snapshot);
@@ -108,6 +110,65 @@ pub fn view(buffer: Option<&gtk::TextBuffer>) -> gtk::TextView {
         view.set_buffer(Some(buffer));
     }
     view.upcast()
+}
+
+pub fn sync_line_spacing(
+    view: &gtk::TextView,
+    config: &crate::config::Config,
+    size: crate::config::NoteTextSize,
+) {
+    let s = crate::edge_surface::scale_px;
+    match config.paper {
+        crate::config::Paper::Ruled | crate::config::Paper::Grid => {
+            let pitch = s(crate::appearance::ruled_pitch(size));
+            let metrics = view.pango_context().metrics(None, None);
+            let line_h = ((metrics.ascent() + metrics.descent()) as f64
+                / f64::from(gtk::pango::SCALE))
+            .round() as i32;
+            let extra = (pitch - line_h).max(0);
+            view.set_pixels_above_lines(0);
+            view.set_pixels_inside_wrap(extra);
+            view.set_pixels_below_lines(extra);
+        }
+        crate::config::Paper::Plain | crate::config::Paper::Dots => {
+            let wrap = match config.font {
+                crate::config::Font::Theme if config.theme == crate::config::Theme::Notebook => 3,
+                crate::config::Font::Handwritten | crate::config::Font::Grotesk => 2,
+                crate::config::Font::Theme
+                    if matches!(
+                        config.theme,
+                        crate::config::Theme::Paper | crate::config::Theme::Minimal
+                    ) =>
+                {
+                    2
+                }
+                _ => 0,
+            };
+            view.set_pixels_above_lines(s(1));
+            view.set_pixels_inside_wrap(s(wrap));
+            view.set_pixels_below_lines(s(3));
+        }
+    }
+}
+
+fn x_height_px(view: &gtk::TextView, ascent: f64) -> f64 {
+    let layout = view.create_pango_layout(Some("x"));
+    let height = f64::from(layout.extents().0.height()) / f64::from(gtk::pango::SCALE);
+    if height > 0. { height } else { ascent * 0.55 }
+}
+
+fn placeholder(view: &gtk::TextView, snapshot: &gtk::Snapshot) {
+    if !view.is_editable() || view.buffer().char_count() != 0 {
+        return;
+    }
+    let rect = view.iter_location(&view.buffer().start_iter());
+    let layout = view.create_pango_layout(Some("Start writing…"));
+    let mut color = view.color();
+    color.set_alpha(color.alpha() * 0.45);
+    snapshot.save();
+    snapshot.translate(&gtk::graphene::Point::new(rect.x() as f32, rect.y() as f32));
+    snapshot.append_layout(&layout, &color);
+    snapshot.restore();
 }
 
 fn decoration_bounds(view: &gtk::TextView, at: &gtk::TextIter) -> gtk::gdk::Rectangle {
@@ -182,6 +243,7 @@ fn decorate(view: &gtk::TextView, snapshot: &gtk::Snapshot) {
     let ascent = metrics.ascent() as f32 / gtk::pango::SCALE as f32;
     let descent = metrics.descent() as f32 / gtk::pango::SCALE as f32;
     let em = (ascent + descent).max(1.);
+    let x_height = x_height_px(view, f64::from(ascent)) as f32;
     // Pango's strike/underline thickness can round below a pixel in handwriting fonts.
     let thickness = (em * 0.065).clamp(1.25, 3.);
     if let Some(tag) = &completed {
@@ -225,7 +287,7 @@ fn decorate(view: &gtk::TextView, snapshot: &gtk::Snapshot) {
                 snapshot.append_color(&color, &gtk::graphene::Rect::new(x, y, width, thickness));
             }
             if struck {
-                let y = baseline - ascent * 0.36;
+                let y = (baseline - 0.58 * x_height - thickness / 2.).round();
                 snapshot.append_color(&color, &gtk::graphene::Rect::new(x, y, width, thickness));
             }
         }
@@ -276,49 +338,48 @@ fn draw_completions(view: &gtk::TextView, snapshot: &gtk::Snapshot, ink: gtk::gd
             (start.elapsed().as_secs_f64() / SWIPE_SECONDS).min(1.),
         ))
     });
+    let metrics = view.pango_context().metrics(None, None);
+    let ascent = metrics.ascent() as f64 / gtk::pango::SCALE as f64;
+    let descent = metrics.descent() as f64 / gtk::pango::SCALE as f64;
+    let em = (ascent + descent).max(1.);
+    let x_height = x_height_px(view, ascent);
+    let line_width = (em * 0.075).clamp(1.15, 1.8);
     for rect in mark_runs(view, "completed") {
-        let x = f64::from(rect.x()) - 1.;
-        let w = f64::from(rect.width()) + 3.;
+        let x = f64::from(rect.x());
+        let w = f64::from(rect.width());
         let h = f64::from(rect.height());
-        let y = f64::from(rect.y()) + h * 0.53;
-        let pressure = (h * 0.105).clamp(1.9, 3.2).min(w / 4.);
-        let bounds =
-            gtk::graphene::Rect::new(x as f32 - 1., rect.y() as f32, w as f32 + 2., h as f32);
+        let y =
+            (f64::from(rect.y()) + (h - em).max(0.) / 2. + ascent - 0.58 * x_height).floor() + 0.5;
+        let pad = line_width + 1.;
+        let bounds = gtk::graphene::Rect::new(
+            (x - pad) as f32,
+            rect.y() as f32,
+            (w + pad * 2.) as f32,
+            h as f32,
+        );
         let cr = snapshot.append_cairo(&bounds);
         if let Some((lines, progress)) = &swipe
             && lines.contains(&rect.y())
         {
-            cr.rectangle(x, rect.y().into(), w * (1. - (1. - progress).powi(2)), h);
+            cr.rectangle(
+                x - pad,
+                rect.y().into(),
+                (w + pad * 2.) * (1. - (1. - progress).powi(2)),
+                h,
+            );
             cr.clip();
         }
-        cr.translate(x, y);
         cr.set_source_rgba(
             ink.red().into(),
             ink.green().into(),
             ink.blue().into(),
-            0.94,
+            0.78,
         );
-        // A shallow upsweep with a heavier start and a fine returning tip.
-        cr.move_to(0., pressure * 0.45);
-        cr.curve_to(
-            w * 0.18,
-            -pressure,
-            w * 0.53,
-            pressure * 0.65,
-            w,
-            -pressure * 1.05,
-        );
-        cr.curve_to(
-            w * 0.9,
-            pressure * 0.32,
-            w * 0.28,
-            pressure * 0.92,
-            pressure,
-            pressure * 1.15,
-        );
-        cr.curve_to(0., pressure * 1.2, 0., pressure * 0.9, 0., pressure * 0.45);
-        cr.close_path();
-        let _ = cr.fill();
+        cr.set_line_width(line_width);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.move_to(x, y);
+        cr.line_to(x + w, y);
+        let _ = cr.stroke();
     }
 }
 

@@ -89,6 +89,7 @@ struct ManagerUi {
     color: Rc<Cell<NoteColor>>,
     seed: Rc<Cell<u64>>,
     background: gtk::DrawingArea,
+    text_size: Rc<Cell<crate::config::NoteTextSize>>,
     font: gtk::CssProvider,
     font_class: String,
 }
@@ -491,11 +492,12 @@ impl ManagerUi {
                     }
                     let title = heading.first_child().and_downcast::<gtk::Label>().unwrap();
                     if let Some(date) = title.next_sibling().and_downcast::<gtk::Label>() {
-                        date.set_text(&short_date(
+                        date.set_text(&format_note_date(
                             self.storage
                                 .note_dates(session.id())
                                 .ok()
                                 .map(|(_, updated)| updated),
+                            false,
                         ));
                     }
                     let live_title = session.title.text();
@@ -539,12 +541,27 @@ impl ManagerUi {
         self.controls.set_editable(self.body.is_editable());
         self.controls.sync_checklist(&self.body);
         self.syncing_style.set(false);
-        appearance::apply_note_font(
-            &self.font,
-            &self.font_class,
-            &self.resolved.borrow(),
-            &style,
-        );
+        let resolved_cfg = self.resolved.borrow().clone();
+        self.text_size.set(style.text_size);
+        appearance::apply_note_font(&self.font, &self.font_class, &resolved_cfg, &style);
+        crate::note_session::set_checklist_indent(&self.body.buffer(), style.text_size);
+        crate::note_session::refresh_list_indents(&self.body);
+        crate::note_text::sync_line_spacing(&self.body, &resolved_cfg, style.text_size);
+        {
+            let weak_body = self.body.downgrade();
+            let weak_bg = self.background.downgrade();
+            let size = style.text_size;
+            let cfg = resolved_cfg.clone();
+            gtk::glib::idle_add_local_once(move || {
+                if let Some(body) = weak_body.upgrade() {
+                    crate::note_text::sync_line_spacing(&body, &cfg, size);
+                    crate::note_session::refresh_list_indents(&body);
+                }
+                if let Some(bg) = weak_bg.upgrade() {
+                    bg.queue_draw();
+                }
+            });
+        }
         crate::note_session::style_checklists(&self.body.buffer(), &self.resolved.borrow());
         self.seed
             .set(self.selected.get().map_or(0, |id| id.value()));
@@ -557,20 +574,18 @@ impl ManagerUi {
         if let Some(id) = self.selected.get()
             && let Ok((created, updated)) = self.storage.note_dates(id)
         {
-            let date = |millis| {
-                gtk::glib::DateTime::from_unix_local(millis / 1000)
-                    .ok()
-                    .and_then(|d| d.format("%d %b · %H:%M").ok())
-                    .map(|s| s.to_string())
-                    .unwrap_or_default()
-            };
             if created < 0 {
                 self.dates.set_text("Draft");
                 self.dates.set_tooltip_text(None);
             } else {
-                self.dates.set_text(&format!("Updated {}", date(updated)));
-                self.dates
-                    .set_tooltip_text(Some(&format!("Created {}", date(created))));
+                self.dates.set_text(&format!(
+                    "Updated {}",
+                    format_note_date(Some(updated), true)
+                ));
+                self.dates.set_tooltip_text(Some(&format!(
+                    "Created {}",
+                    format_note_date(Some(created), true)
+                )));
             }
         } else {
             self.dates.set_text("");
@@ -750,10 +765,19 @@ pub fn build_window(
         .hexpand(true)
         .build();
     let new = ui_assets::icon("plus", "New note");
-    let sort_label = gtk::Label::new(Some(match callbacks.sort {
-        NoteSort::Recent => "Recent",
-        NoteSort::Title => "Title",
-    }));
+    let sort_stack = gtk::Stack::new();
+    sort_stack.set_transition_type(gtk::StackTransitionType::None);
+    sort_stack.set_hhomogeneous(true);
+    sort_stack.set_vhomogeneous(true);
+    for (name, text) in [("recent", "Recent"), ("title", "Title")] {
+        let label = gtk::Label::new(Some(text));
+        label.set_xalign(0.);
+        sort_stack.add_named(&label, Some(name));
+    }
+    sort_stack.set_visible_child_name(match callbacks.sort {
+        NoteSort::Recent => "recent",
+        NoteSort::Title => "title",
+    });
     let sort_button = gtk::Button::new();
     sort_button.add_css_class("sort-toggle");
     sort_button.set_valign(gtk::Align::Center);
@@ -762,7 +786,7 @@ pub fn build_window(
     {
         let content = gtk::Box::new(gtk::Orientation::Horizontal, s(5));
         content.append(&ui_assets::image("sort"));
-        content.append(&sort_label);
+        content.append(&sort_stack);
         sort_button.set_child(Some(&content));
     }
     let filters: Vec<_> = [
@@ -792,19 +816,24 @@ pub fn build_window(
     let list = gtk::ListBox::new();
     list.add_css_class("note-list");
     let scroll = gtk::ScrolledWindow::builder()
-        .overlay_scrolling(false)
+        .overlay_scrolling(true)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
         .child(&list)
         .build();
     let list_column = gtk::Box::new(gtk::Orientation::Vertical, 0);
     list_column.set_width_request(s(240));
+    list_column.set_hexpand(false);
     list_column.add_css_class("list-column");
-    let filter_row = gtk::Box::new(gtk::Orientation::Horizontal, s(4));
+    let filter_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     filter_row.add_css_class("collection-filters");
+    let filter_group = gtk::Box::new(gtk::Orientation::Horizontal, s(6));
+    filter_group.set_halign(gtk::Align::Center);
+    filter_group.set_hexpand(true);
     for (button, _) in &filters {
-        filter_row.append(button);
+        filter_group.append(button);
     }
+    filter_row.append(&filter_group);
     list_column.append(&filter_row);
     list_column.append(&scroll);
     content.append(&list_column);
@@ -818,7 +847,15 @@ pub fn build_window(
     let resolved = Rc::new(RefCell::new(config.borrow().clone()));
     let color = Rc::new(Cell::new(NoteColor::Yellow));
     let seed = Rc::new(Cell::new(0));
-    let background = appearance::paper_background(resolved.clone(), color.clone(), seed.clone());
+    let text_size = Rc::new(Cell::new(crate::config::NoteTextSize::Medium));
+    let rule_sync: Rc<RefCell<Option<appearance::RuleSync>>> = Rc::new(RefCell::new(None));
+    let background = appearance::paper_background_synced(
+        resolved.clone(),
+        color.clone(),
+        seed.clone(),
+        |_| crate::notebook::Binding::Spiral,
+        rule_sync.clone(),
+    );
     let sheet = gtk::Overlay::new();
     sheet.set_child(Some(&background));
     sheet.set_vexpand(true);
@@ -831,6 +868,7 @@ pub fn build_window(
     title.set_hexpand(true);
     let body = crate::note_text::view(None);
     crate::editor::connect_checklist_backspace(&body);
+    crate::note_session::bind_checklist_gutter(&body);
     body.add_css_class("inline-body");
     body.set_wrap_mode(gtk::WrapMode::WordChar);
     body.set_top_margin(s(6));
@@ -841,6 +879,15 @@ pub fn build_window(
         .vexpand(true)
         .child(&body)
         .build();
+    appearance::attach_rule_sync(
+        &background,
+        &rule_sync,
+        appearance::RuleSync {
+            body: body.clone(),
+            vadj: body_scroll.vadjustment(),
+            text_size: text_size.clone(),
+        },
+    );
     paper_content.append(&title);
     paper_content.append(&body_scroll);
     sheet.add_overlay(&paper_content);
@@ -861,9 +908,7 @@ pub fn build_window(
     editor.append(&clamp);
     let dates = gtk::Label::new(None);
     dates.add_css_class("metadata");
-    dates.set_wrap(true);
-    dates.set_margin_top(s(8));
-    editor.append(&dates);
+    dates.set_valign(gtk::Align::Center);
     let save_state = gtk::Label::new(None);
     save_state.add_css_class("save-state");
     save_state.set_wrap(true);
@@ -871,6 +916,7 @@ pub fn build_window(
     save_indicator.set_transition_type(gtk::StackTransitionType::Crossfade);
     save_indicator.set_transition_duration(140);
     save_indicator.set_halign(gtk::Align::Center);
+    save_indicator.set_valign(gtk::Align::Center);
     save_indicator.add_css_class("save-indicator");
     save_indicator.add_named(&save_state, Some("error"));
     let dots = gtk::Box::new(gtk::Orientation::Horizontal, s(3));
@@ -883,7 +929,13 @@ pub fn build_window(
     }
     save_indicator.add_named(&dots, Some("saving"));
     save_indicator.add_named(&gtk::Label::new(Some("✓")), Some("saved"));
-    editor.append(&save_indicator);
+    let preview_footer = gtk::Box::new(gtk::Orientation::Horizontal, s(8));
+    preview_footer.add_css_class("preview-footer");
+    preview_footer.set_halign(gtk::Align::Center);
+    preview_footer.set_valign(gtk::Align::Center);
+    preview_footer.append(&dates);
+    preview_footer.append(&save_indicator);
+    editor.append(&preview_footer);
     let controls = NoteControls::new(Surface::Preview);
     let emoji_pages = controls.pages.downgrade();
     crate::text_editing::bind_emoji_placement(
@@ -910,6 +962,7 @@ pub fn build_window(
     let restore = controls.restore.as_ref().unwrap().clone();
     let delete = controls.delete.clone();
     let copy = controls.copy.clone();
+    let archived_copy = controls.archived_copy.clone();
     let checklist = controls.checklist.clone();
     editor.append(&controls.root);
     pages.add_named(&editor, Some("editor"));
@@ -1053,6 +1106,7 @@ pub fn build_window(
         color,
         seed,
         background,
+        text_size,
         font,
         font_class,
     });
@@ -1117,9 +1171,9 @@ pub fn build_window(
                     NoteSort::Title => NoteSort::Recent,
                 };
                 ui.sort.set(next);
-                sort_label.set_text(match next {
-                    NoteSort::Recent => "Recent",
-                    NoteSort::Title => "Title",
+                sort_stack.set_visible_child_name(match next {
+                    NoteSort::Recent => "recent",
+                    NoteSort::Title => "title",
                 });
                 (ui.callbacks.sorted)(next);
                 ui.refresh(ui.selected.get());
@@ -1177,6 +1231,14 @@ pub fn build_window(
             crate::text_editing::copy_text(&ui.body);
         }
     });
+    if let Some(archived_copy) = archived_copy {
+        let weak = Rc::downgrade(&ui);
+        archived_copy.connect_clicked(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                crate::text_editing::copy_text(&ui.body);
+            }
+        });
+    }
     let weak = Rc::downgrade(&ui);
     checklist.connect_clicked(move |_| {
         if let Some(ui) = weak.upgrade()
@@ -1349,12 +1411,12 @@ fn note_row(note: &Note, archived: bool, updated: Option<i64>) -> gtk::ListBoxRo
         l.set_xalign(0.);
         l.set_ellipsize(gtk::pango::EllipsizeMode::End);
         l.set_width_chars(1);
-        l.set_max_width_chars(28);
+        l.set_max_width_chars(1);
     }
     let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     title.set_hexpand(true);
     heading.append(&title);
-    let date = gtk::Label::new(Some(&short_date(updated)));
+    let date = gtk::Label::new(Some(&format_note_date(updated, false)));
     date.add_css_class("row-date");
 
     heading.append(&date);
@@ -1375,17 +1437,88 @@ fn note_row(note: &Note, archived: bool, updated: Option<i64>) -> gtk::ListBoxRo
     row
 }
 
-fn short_date(millis: Option<i64>) -> String {
-    millis
-        .and_then(|ms| gtk::glib::DateTime::from_unix_local(ms / 1000).ok())
-        .and_then(|date| date.format("%b %-d").ok())
-        .map(|date| date.to_string())
-        .unwrap_or_default()
+fn format_note_date_at(millis: i64, now: &gtk::glib::DateTime, with_time: bool) -> String {
+    let Ok(date) = gtk::glib::DateTime::from_unix_local(millis / 1000) else {
+        return String::new();
+    };
+    let same_day = |a: &gtk::glib::DateTime, b: &gtk::glib::DateTime| {
+        a.year() == b.year() && a.day_of_year() == b.day_of_year()
+    };
+    let fmt = |pattern: &str| {
+        date.format(pattern)
+            .map(|s| s.to_string())
+            .unwrap_or_default()
+    };
+    if same_day(&date, now) {
+        if with_time {
+            fmt("Today · %H:%M")
+        } else {
+            fmt("%H:%M")
+        }
+    } else if now
+        .add_days(-1)
+        .is_ok_and(|yesterday| same_day(&date, &yesterday))
+    {
+        if with_time {
+            fmt("Yesterday · %H:%M")
+        } else {
+            "Yesterday".to_string()
+        }
+    } else if date.year() == now.year() {
+        if with_time {
+            fmt("%b %-d · %H:%M")
+        } else {
+            fmt("%b %-d")
+        }
+    } else if with_time {
+        fmt("%b %-d, %Y · %H:%M")
+    } else {
+        fmt("%b %-d, %Y")
+    }
+}
+
+fn format_note_date(millis: Option<i64>, with_time: bool) -> String {
+    let Some(ms) = millis else {
+        return String::new();
+    };
+    let Ok(now) = gtk::glib::DateTime::now_local() else {
+        return String::new();
+    };
+    format_note_date_at(ms, &now, with_time)
 }
 
 #[cfg(test)]
 mod feedback_tests {
     use super::*;
+
+    #[test]
+    fn format_note_date_unifies_today_yesterday_year_and_older() {
+        let now = gtk::glib::DateTime::from_local(2026, 12, 25, 14, 30, 0.0).unwrap();
+        let ms = |y, m, d, h, min| {
+            gtk::glib::DateTime::from_local(y, m, d, h, min, 0.0)
+                .unwrap()
+                .to_unix()
+                * 1000
+        };
+        let today = ms(2026, 12, 25, 9, 5);
+        assert_eq!(format_note_date_at(today, &now, false), "09:05");
+        assert_eq!(format_note_date_at(today, &now, true), "Today · 09:05");
+        let yesterday = ms(2026, 12, 24, 18, 45);
+        assert_eq!(format_note_date_at(yesterday, &now, false), "Yesterday");
+        assert_eq!(
+            format_note_date_at(yesterday, &now, true),
+            "Yesterday · 18:45"
+        );
+        let same_year = ms(2026, 11, 3, 11, 20);
+        assert_eq!(format_note_date_at(same_year, &now, false), "Nov 3");
+        assert_eq!(format_note_date_at(same_year, &now, true), "Nov 3 · 11:20");
+        let older = ms(2025, 4, 7, 8, 15);
+        assert_eq!(format_note_date_at(older, &now, false), "Apr 7, 2025");
+        assert_eq!(
+            format_note_date_at(older, &now, true),
+            "Apr 7, 2025 · 08:15"
+        );
+    }
     #[test]
     #[ignore = "requires isolated Wayland, private bus and disposable XDG directories"]
     fn welcome_filters_and_creation_colors_follow_saved_notes() {
@@ -1660,16 +1793,29 @@ mod feedback_tests {
             assert!(!widget.is_sensitive());
         }
         assert!(!manager.controls.pattern_cycle.is_sensitive());
+        assert_eq!(
+            manager.controls.pages.visible_child_name().as_deref(),
+            Some("archived")
+        );
         assert!(
-            manager.controls.copy.is_sensitive()
+            manager.controls.restore.as_ref().unwrap().is_visible()
                 && manager.controls.restore.as_ref().unwrap().is_sensitive()
         );
-        manager.more.emit_clicked();
-        settle();
         assert!(
-            !manager.controls.archive.as_ref().unwrap().is_visible()
-                && manager.controls.restore.as_ref().unwrap().is_visible()
+            manager
+                .controls
+                .archived_copy
+                .as_ref()
+                .unwrap()
+                .is_visible()
+                && manager
+                    .controls
+                    .archived_copy
+                    .as_ref()
+                    .unwrap()
+                    .is_sensitive()
         );
+        assert!(!manager.controls.archive.as_ref().unwrap().is_visible());
         manager.window.close();
         ui.edge.window.close();
         ui.edge.strip_window.close();

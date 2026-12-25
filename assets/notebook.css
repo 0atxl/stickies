@@ -23,7 +23,6 @@
 }
 .individual.notebook .metadata, .individual.notebook .dim-label,
 .management.notebook .metadata, .management.notebook .dim-label { color: #5a554e; font-size: 10px; }
-.management.notebook .note-list row { border-bottom: 1px solid var(--hairline); }
 
 /* Keep resting controls in warm ink; reserve ballpoint blue for active states. */
 .management.notebook .collection-filters button { color: var(--muted); }
@@ -120,3 +119,9 @@
 .edge-window.edge-notebook .edge-search row:selected { background: #e7edf4; }
 .edge-window.edge-notebook .edge-create-result { color: #2c4f9e; }
 .edge-window.edge-notebook .edge-delete-toast button { color: #2c4f9e; }
+.management.notebook .note-white .tag-bar { box-shadow: inset 0 0 0 1px alpha(#2a2420, .22); }
+.edge-window.edge-notebook .edge-marker.dot-capsule .marker-dot.edge-result-color.note-white { box-shadow: inset 0 0 0 1px alpha(#2a2420, .22); }
+.edge-window.edge-notebook.edge-right button.note-tab.note-white { box-shadow: inset 1px 0 0 alpha(#2a2420, .22), -2px 2px 6px alpha(#2a2014, .18); }
+.edge-window.edge-notebook.edge-left button.note-tab.note-white { box-shadow: inset -1px 0 0 alpha(#2a2420, .22), 2px 2px 6px alpha(#2a2014, .18); }
+.edge-window.edge-notebook.edge-top button.note-tab.note-white { box-shadow: inset 0 -1px 0 alpha(#2a2420, .22), 0 2px 6px alpha(#2a2014, .18); }
+.edge-window.edge-notebook.edge-bottom button.note-tab.note-white { box-shadow: inset 0 1px 0 alpha(#2a2420, .22), 0 -2px 6px alpha(#2a2014, .18); }

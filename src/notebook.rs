@@ -110,13 +110,14 @@ fn cut_outline(cr: &cairo::Context, w: f64, h: f64, seed: u64) {
 
 pub fn paper(
     cr: &cairo::Context,
-    width: i32,
-    height: i32,
+    size: (i32, i32),
     config: &Config,
     color: NoteColor,
     seed: u64,
     binding: Binding,
+    rule_layout: Option<(f64, f64, f64)>,
 ) {
+    let (width, height) = size;
     let scale = crate::edge_surface::ui_scale();
     let w = (f64::from(width) / scale - 16.).max(1.);
     let h = (f64::from(height) / scale - 16.).max(1.);
@@ -179,7 +180,7 @@ pub fn paper(
     });
     // Keep the Ruled red margin left of text padding (and clear of spiral holes).
     let margin_x = if loose { 18. } else { 22. };
-    canvas(cr, config.paper, w, h, margin_x);
+    canvas(cr, config.paper, w, h, margin_x, rule_layout);
     // Folded color corner with a fine crease so White stays visible.
     let (r, g, b) = palette(color);
     cr.set_source_rgb(
@@ -246,7 +247,14 @@ pub fn palette(color: NoteColor) -> (u8, u8, u8) {
     }
 }
 
-fn canvas(cr: &cairo::Context, paper: Paper, w: f64, h: f64, margin_x: f64) {
+fn canvas(
+    cr: &cairo::Context,
+    paper: Paper,
+    w: f64,
+    h: f64,
+    margin_x: f64,
+    rule_layout: Option<(f64, f64, f64)>,
+) {
     let _ = cr.save();
     match paper {
         Paper::Plain => (),
@@ -275,14 +283,36 @@ fn canvas(cr: &cairo::Context, paper: Paper, w: f64, h: f64, margin_x: f64) {
             cr.set_line_width(0.65);
             let alpha = if paper == Paper::Grid { 0.42 } else { 0.40 };
             cr.set_source_rgba(143. / 255., 176. / 255., 212. / 255., alpha);
-            for y in (64..h.ceil() as i32).step_by(24) {
-                cr.move_to(0., f64::from(y));
-                cr.line_to(w, f64::from(y));
-            }
-            if paper == Paper::Grid {
-                for x in (24..w.ceil() as i32).step_by(24) {
-                    cr.move_to(f64::from(x), 52.);
-                    cr.line_to(f64::from(x), h);
+            if let Some((body_y, first_y, pitch)) = rule_layout {
+                let mut y = first_y;
+                while y < h {
+                    let sy = y.floor() + 0.5;
+                    cr.move_to(0., sy);
+                    cr.line_to(w, sy);
+                    y += pitch;
+                }
+                if paper == Paper::Grid {
+                    let top = body_y.max(52.);
+                    let mut x = 24.0_f64;
+                    while x < w {
+                        let sx = x.floor() + 0.5;
+                        cr.move_to(sx, top);
+                        cr.line_to(sx, h);
+                        x += pitch;
+                    }
+                }
+            } else {
+                for y in (64..h.ceil() as i32).step_by(24) {
+                    let sy = f64::from(y) + 0.5;
+                    cr.move_to(0., sy);
+                    cr.line_to(w, sy);
+                }
+                if paper == Paper::Grid {
+                    for x in (24..w.ceil() as i32).step_by(24) {
+                        let sx = f64::from(x) + 0.5;
+                        cr.move_to(sx, 52.);
+                        cr.line_to(sx, h);
+                    }
                 }
             }
             let _ = cr.stroke();

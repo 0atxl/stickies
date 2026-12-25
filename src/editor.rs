@@ -61,6 +61,7 @@ pub struct Editor {
     resolved: Rc<RefCell<Config>>,
     font_provider: gtk::CssProvider,
     font_class: String,
+    text_size: Rc<Cell<crate::config::NoteTextSize>>,
     background: gtk::DrawingArea,
     color: Rc<Cell<NoteColor>>,
     toast: adw::ToastOverlay,
@@ -89,7 +90,9 @@ impl Editor {
         let color = Rc::new(Cell::new(session.color()));
         let style = session.style();
         let resolved = Rc::new(RefCell::new(style.resolve(&config.borrow())));
-        let background = appearance::paper_background_for(
+        let text_size = Rc::new(Cell::new(style.text_size));
+        let rule_sync: Rc<RefCell<Option<appearance::RuleSync>>> = Rc::new(RefCell::new(None));
+        let background = appearance::paper_background_synced(
             resolved.clone(),
             color.clone(),
             Rc::new(Cell::new(session.id().value())),
@@ -102,6 +105,7 @@ impl Editor {
                     crate::notebook::Binding::Clip
                 }
             },
+            rule_sync.clone(),
         );
         let sheet = gtk::Overlay::new();
         sheet.set_hexpand(true);
@@ -143,6 +147,7 @@ impl Editor {
         let body = crate::note_text::view(Some(&session.body));
         body.add_css_class("editor-body");
         connect_checklist_backspace(&body);
+        crate::note_session::bind_checklist_gutter(&body);
         body.set_wrap_mode(gtk::WrapMode::WordChar);
         body.set_top_margin(s(6));
         body.set_bottom_margin(s(8));
@@ -155,6 +160,15 @@ impl Editor {
             .vexpand(true)
             .child(&body)
             .build();
+        appearance::attach_rule_sync(
+            &background,
+            &rule_sync,
+            appearance::RuleSync {
+                body: body.clone(),
+                vadj: scroll.vadjustment(),
+                text_size: text_size.clone(),
+            },
+        );
         let controls = NoteControls::new(if docked {
             Surface::Docked
         } else {
@@ -281,6 +295,8 @@ impl Editor {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
         );
         appearance::apply_note_font(&font_provider, &font_class, &resolved.borrow(), &style);
+        crate::note_session::set_checklist_indent(&body.buffer(), style.text_size);
+        crate::note_text::sync_line_spacing(&body, &resolved.borrow(), style.text_size);
         let editor = Rc::new(Self {
             root,
             title,
@@ -297,6 +313,7 @@ impl Editor {
             resolved,
             font_provider,
             font_class,
+            text_size,
             background,
             color,
             toast,
@@ -569,12 +586,27 @@ impl Editor {
         self.syncing_style.set(false);
         self.controls.sync_checklist(&self.body);
         self.resolved.replace(style.resolve(&self.config.borrow()));
-        appearance::apply_note_font(
-            &self.font_provider,
-            &self.font_class,
-            &self.resolved.borrow(),
-            &style,
-        );
+        self.text_size.set(style.text_size);
+        let resolved_cfg = self.resolved.borrow().clone();
+        appearance::apply_note_font(&self.font_provider, &self.font_class, &resolved_cfg, &style);
+        crate::note_session::set_checklist_indent(&self.body.buffer(), style.text_size);
+        crate::note_session::refresh_list_indents(&self.body);
+        crate::note_text::sync_line_spacing(&self.body, &resolved_cfg, style.text_size);
+        {
+            let weak_body = self.body.downgrade();
+            let weak_bg = self.background.downgrade();
+            let size = style.text_size;
+            let cfg = resolved_cfg.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(body) = weak_body.upgrade() {
+                    crate::note_text::sync_line_spacing(&body, &cfg, size);
+                    crate::note_session::refresh_list_indents(&body);
+                }
+                if let Some(bg) = weak_bg.upgrade() {
+                    bg.queue_draw();
+                }
+            });
+        }
         crate::note_session::style_checklists(&self.body.buffer(), &self.resolved.borrow());
         self.color.set(self.session.color());
         self.background.queue_draw();
@@ -586,6 +618,10 @@ impl Editor {
                 config.theme == Theme::Minimal && appearance::dark(&config),
             ),
             ("playful", config.theme == Theme::Playful),
+            (
+                "playful-wavy",
+                config.theme == Theme::Playful && !config.clean_playful(),
+            ),
             ("notebook", config.theme == Theme::Notebook),
         ] {
             if enabled {

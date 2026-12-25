@@ -4,7 +4,7 @@
 
 ## Product scope
 
-Stickies is a small, native scratchpad for Linux Wayland and Windows. It uses Rust, GTK4/libadwaita, Wayland Layer Shell on Linux, Win32 edge hosts on Windows, and SQLite. Local editing works offline without an account. There is no telemetry or application-owned cloud backend.
+Stickies is a small, native scratchpad for Linux Wayland, Windows, and macOS Apple Silicon. It uses Rust, GTK4/libadwaita, Wayland Layer Shell on Linux, Win32 edge hosts on Windows, AppKit edge panels (`src/bin/stickies-macos.rs`, `src/macos/panel.m`) on macOS, and SQLite. Local editing works offline without an account. There is no telemetry or application-owned cloud backend.
 
 - Plain-text note bodies, clickable checklists, simple list controls, inline formatting (bold, italic, underline, strike, highlight, circle), and shared title/body undo and redo.
 - Copy text is sufficient. Dedicated Markdown editing, Markdown rendering, and file export are not required.
@@ -16,7 +16,7 @@ Stickies is a small, native scratchpad for Linux Wayland and Windows. It uses Ru
 
 ## Remaining release and verification work
 
-Use roughly 10 to 30 ordinary notes, mostly short, with a few longer notes containing paragraphs, lists, and formatting. Add small boundary fixtures only where needed (empty database, single note, or 4/5 slot boundary). Running tests or app sessions requires explicit authorization under [AGENTS.md](../AGENTS.md).
+Use roughly 10 to 30 ordinary notes, mostly short, with a few longer notes containing paragraphs, lists, and formatting. Add small boundary fixtures only where needed (empty database, single note, or 4/5 slot boundary). Always use a disposable temporary profile for local verification.
 
 | Item | Complexity | Reason and completion condition |
 |---|---|---|
@@ -58,10 +58,10 @@ GNOME Wayland without Layer Shell v4+ cannot run the edge implementation; docume
 | Automatic cursor-following | Large | Global cursor access varies and moving surfaces can remap them. Decide docked-note behavior first. |
 | Google Drive sync | Large | Needs separate scope decision covering auth, offline edits, deletions, and conflict handling. Do not copy a live SQLite database. |
 | AppImage, Flatpak, Debian, RPM | Medium each | Deferred until after current Arch and Windows releases stabilize. |
-| macOS port and MCP companion | Large | Active macOS prototype lives on `codex/macos-prototype`, outside this Linux/Windows mainline. MCP stays deferred. |
+| macOS Apple Silicon parity | Medium | First-class target on `macos-parity` (`src/bin/stickies-macos.rs`, `src/macos/panel.m`); Phase 6E VM verification is paused pending shared UI fixes. MCP stays deferred. |
 
 No rich document editor, attachments, team workspace, generic sync framework, application-owned backend, Markdown export, or note-encryption feature is planned.
 
 ## Constraints
 
-Keep current module responsibilities and the Rust/GTK4/libadwaita/Layer Shell/Win32/SQLite stack. Preserve migrations 1-4, legacy configuration acceptance, and saved styles. Keep MPL-2.0 and bundled asset licenses. Do not add speculative storage, event, or portability abstractions. Commits, pushes, and test execution need explicit authorization.
+Keep current module responsibilities and the Rust/GTK4/libadwaita/Layer Shell/Win32/AppKit/SQLite stack. Preserve migrations 1-4, legacy configuration acceptance, and saved styles. Keep MPL-2.0 and bundled asset licenses. Do not add speculative storage, event, or portability abstractions. Commits and pushes need explicit authorization.

@@ -72,16 +72,20 @@ pub fn apply_note_font(
         Font::Kalam => "Kalam, cursive",
         Font::Handwritten => "'Virgil 3 YOFF', cursive",
     };
-    let adjustment = match style.text_size {
-        crate::config::NoteTextSize::Small => -3,
-        crate::config::NoteTextSize::Medium => 0,
-        crate::config::NoteTextSize::Large => 3,
+    let (body_size, check_box, check_icon, check_border, check_radius) = match style.text_size {
+        // GTK adds 2 * border-width outside min-width/min-height, so size the inner box accordingly.
+        crate::config::NoteTextSize::Small => (12, 9, 9, "1.2", "2.5"),
+        crate::config::NoteTextSize::Medium => (14, 11, 11, "1.3", "3"),
+        crate::config::NoteTextSize::Large => (17, 13, 13, "1.4", "3.5"),
     };
-    let body_size = 17 + adjustment;
-    let title_size = match config.theme {
-        Theme::Paper | Theme::Playful | Theme::Notebook => 30,
-        Theme::Minimal => 28,
-    } + adjustment;
+    let title_size = match (config.theme, style.text_size) {
+        (Theme::Minimal, crate::config::NoteTextSize::Small) => 18,
+        (Theme::Minimal, crate::config::NoteTextSize::Medium) => 20,
+        (Theme::Minimal, crate::config::NoteTextSize::Large) => 23,
+        (_, crate::config::NoteTextSize::Small) => 19,
+        (_, crate::config::NoteTextSize::Medium) => 22,
+        (_, crate::config::NoteTextSize::Large) => 25,
+    };
     let weight = match style.legacy_text_weight {
         crate::config::LegacyTextWeight::Regular => 400,
         crate::config::LegacyTextWeight::Bold => 700,
@@ -89,7 +93,8 @@ pub fn apply_note_font(
     provider.load_from_data(&crate::edge_surface::scale_css(&format!(
         ".{class}.editor-title, .{class}.editor-body, .{class}.editor-body text, .{class}.inline-title, .{class}.inline-body, .{class}.inline-body text {{ font-family: {font}; font-weight: {weight}; }}
          .{class}.editor-title, .{class}.inline-title {{ font-size: {title_size}px; }}
-         .{class}.editor-body, .{class}.editor-body text, .{class}.inline-body, .{class}.inline-body text {{ font-size: {body_size}px; }}"
+         .{class}.editor-body, .{class}.editor-body text, .{class}.inline-body, .{class}.inline-body text {{ font-size: {body_size}px; }}
+         .{class} .inline-check check, .{class} .inline-check check:checked {{ min-width: {check_box}px; min-height: {check_box}px; -gtk-icon-size: {check_icon}px; border-width: {check_border}px; border-radius: {check_radius}px; }}"
     )));
 }
 
@@ -191,21 +196,28 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         .individual.playful, .management.playful {{ --note-ink: #202923; --rail-bg: #fffefe; --rail-line: #e6e1e5; --rail-selected: #ffe5ee; }}
         .individual.minimal, .management.minimal {{ --note-ink: #252c34; --rail-bg: #ffffff; --rail-line: #dfe5ec; --rail-selected: #eaf3ff; }}
         .individual.minimal-dark, .management.minimal-dark {{ --note-ink: #edf0f4; --rail-bg: #272c32; --rail-line: #414953; --rail-selected: #34465e; }}
+        .individual:not(.minimal):not(.playful):not(.notebook) selection,
+        .management:not(.minimal):not(.playful):not(.notebook) selection,
+        .edge-window.edge-paper selection {{ background: alpha(#f77f25, .24); color: #2d2c29; }}
+        .individual.playful selection, .management.playful selection, .edge-window.edge-playful selection {{ background: alpha(#202923, .16); color: #202923; }}
+        .individual.minimal:not(.minimal-dark) selection, .management.minimal:not(.minimal-dark) selection, .edge-window.edge-minimal:not(.edge-minimal-dark) selection {{ background: alpha(#1687ff, .22); color: #252c34; }}
+        .individual.minimal-dark selection, .management.minimal-dark selection, .edge-window.edge-minimal-dark selection {{ background: alpha(#66adff, .32); color: #edf0f4; }}
         .individual .editor-card {{ color: var(--note-ink); padding: 20px 18px 18px; }}
+        .individual.playful-wavy .editor-card {{ padding-bottom: 26px; }}
         .individual toast {{ padding: 6px 8px; border-spacing: 4px; border-radius: 12px; font-size: 12px; }}
-        .individual .editor-title {{ font-size: 23px; }}
+        .individual .editor-title {{ font-size: 22px; }}
         .individual.minimal .editor-title {{ font-size: 20px; font-weight: 600; }}
         .individual .note-resize-grip {{ color: var(--note-ink); opacity: 0; }}
         .individual:hover .note-resize-grip {{ opacity: .3; }}
-        .individual .editor-body, .individual .editor-body text {{ font-size: 21px; }}
+        .individual .editor-body, .individual .editor-body text {{ font-size: 14px; }}
         .note-controls .text-controls {{ background: alpha(currentColor, .06); border: none; border-radius: 999px; padding: 2px; }}
         .note-controls .text-controls button {{ min-width: 24px; min-height: 22px; padding: 0; border: 0; border-radius: 999px; background: transparent; box-shadow: none; font-family: Inter, sans-serif; font-size: 11px; font-weight: 600; color: inherit; opacity: .78; }}
         .note-controls .text-controls button:hover {{ background-color: alpha(currentColor, .08); opacity: 1; }}
         .note-controls .text-controls button:checked {{ background: var(--rail-selected); box-shadow: 0 1px 2px alpha(black, .12); opacity: 1; }}
-        .inline-check {{ min-width: 0; min-height: 0; color: inherit; padding: 0; margin: 0 8px 0 0; }}
+        .inline-check {{ min-width: 0; min-height: 0; color: inherit; padding: 0; margin: 0 6px 0 0; }}
         .inline-check check, .inline-check check:checked {{
-          min-width: 16px; min-height: 16px; padding: 0; margin: 0; -gtk-icon-size: 15px;
-          border: 1.5px solid currentColor; border-radius: 4px; background: transparent;
+          min-width: 11px; min-height: 11px; padding: 0; margin: 0; -gtk-icon-size: 11px;
+          border: 1.3px solid currentColor; border-radius: 3px; background: transparent;
           box-shadow: none; color: inherit;
         }}
         .inline-check check:hover {{ background: alpha(currentColor, .06); }}
@@ -218,10 +230,13 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         .note-footer .pill-back {{ min-width: 22px; min-height: 22px; opacity: .58; }}
         .note-footer .pill-cycle {{ min-width: 0; min-height: 26px; padding: 0 7px; border-radius: 999px; background: alpha(currentColor, .06); font-weight: 400; opacity: 1; }}
         .note-footer .pill-cycle-icon {{ min-width: 0; min-height: 26px; padding: 0 5px; border-radius: 999px; background: alpha(currentColor, .06); opacity: 1; }}
+        .note-footer .pill-restore {{ min-width: 0; min-height: 26px; padding: 0 11px; border-radius: 999px; background: var(--rail-selected); font-size: 12px; font-weight: 600; opacity: 1; }}
+        .note-footer .pill-restore:hover {{ background-color: alpha(currentColor, .12); }}
+        .note-footer .copy-confirm {{ font-size: 13px; font-weight: 700; }}
         .note-footer .note-more .icon-control {{ min-width: 26px; min-height: 26px; }}
         .note-footer .cycle-icon {{ opacity: .5; -gtk-icon-size: 12px; }}
         .note-footer .pill-divider {{ min-width: 1px; min-height: 16px; margin: 5px 2px; background: var(--rail-line); }}
-        .current-color-dot {{ border-radius: 50%; border: 1px solid alpha(currentColor, .18); }}
+        .current-color-dot {{ border-radius: 50%; border: 1px solid alpha(currentColor, .22); }}
         .note-popover contents {{ background: var(--rail-bg); color: var(--note-ink); border: 1px solid var(--rail-line); border-radius: 15px; padding: 10px; box-shadow: 0 4px 12px alpha(black, .10); font-family: Inter, sans-serif; font-size: 12px; }}
         .note-popover > arrow {{ min-width: 10px; min-height: 6px; background: var(--rail-bg); border: 1px solid var(--rail-line); }}
         popover.note-emoji, popover.note-emoji text {{ font-family: Inter, sans-serif; font-size: 13px; font-weight: 400; }}
@@ -243,6 +258,7 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
         .note-popover button:focus-visible {{ outline: 2px solid currentColor; outline-offset: -2px; }}
         /* Keyboard focus only: pointer focus keeps the bare controls. */
         .individual button:focus-visible, .management button:focus-visible,
+        .individual checkbutton:focus-visible, .management checkbutton:focus-visible,
         .management switch:focus-visible, .management link:focus-visible {{ outline: 2px solid currentColor; outline-offset: -2px; }}
         .note-footer .color-swatch {{ min-width: 17px; min-height: 17px; padding: 0; border-radius: 50%; color: #23262b; border: none; box-shadow: inset 0 0 0 1px alpha(black, .12); font-size: 10px; font-weight: 700; opacity: 1; }}
         .note-footer .color-swatch:checked {{ box-shadow: 0 0 0 1.5px var(--rail-bg), 0 0 0 3px var(--note-ink); }}
@@ -252,184 +268,305 @@ pub fn apply(provider: &gtk::CssProvider, config: &Config) {
     "#)));
 }
 
+pub fn ruled_pitch(size: crate::config::NoteTextSize) -> i32 {
+    match size {
+        crate::config::NoteTextSize::Small => 20,
+        crate::config::NoteTextSize::Medium => 24,
+        crate::config::NoteTextSize::Large => 28,
+    }
+}
+
+pub struct RuleSync {
+    pub body: gtk::TextView,
+    pub vadj: gtk::Adjustment,
+    pub text_size: Rc<std::cell::Cell<crate::config::NoteTextSize>>,
+}
+
+pub fn attach_rule_sync(
+    area: &gtk::DrawingArea,
+    slot: &Rc<RefCell<Option<RuleSync>>>,
+    sync: RuleSync,
+) {
+    let weak = area.downgrade();
+    sync.vadj.connect_value_changed(move |_| {
+        if let Some(area) = weak.upgrade() {
+            area.queue_draw();
+        }
+    });
+    slot.replace(Some(sync));
+}
+
+fn compute_rule_layout(
+    area: &gtk::DrawingArea,
+    sync: &RuleSync,
+    scale: f64,
+) -> Option<(f64, f64, f64)> {
+    let pt = sync
+        .body
+        .compute_point(area, &gtk::graphene::Point::new(0., 0.))?;
+    let body_y_sheet = f64::from(pt.y()) / scale - 8.0 + f64::from(sync.body.top_margin()) / scale;
+    let metrics = sync.body.pango_context().metrics(None, None);
+    let ascent = metrics.ascent() as f64 / f64::from(gtk::pango::SCALE) / scale;
+    let pitch = f64::from(ruled_pitch(sync.text_size.get()));
+    let scroll_y = sync.vadj.value() / scale;
+    let anchor = body_y_sheet + ascent + 3.0 - scroll_y;
+    let first = body_y_sheet + (anchor - body_y_sheet).rem_euclid(pitch);
+    Some((body_y_sheet, first, pitch))
+}
+
 /// Draw only the paper decoration; text and controls remain native GTK widgets.
-pub fn paper_background(
+pub fn paper_preview(
     config: Rc<RefCell<Config>>,
     color: Rc<std::cell::Cell<NoteColor>>,
     seed: Rc<std::cell::Cell<u64>>,
 ) -> gtk::DrawingArea {
-    paper_background_for(config, color, seed, |_| crate::notebook::Binding::Spiral)
+    let area = gtk::DrawingArea::new();
+    let rule_sync: Rc<RefCell<Option<RuleSync>>> = Rc::new(RefCell::new(None));
+    area.set_draw_func(move |area, cr, width, height| {
+        let config = config.borrow();
+        let scale = crate::edge_surface::ui_scale();
+        let virtual_w = 140. * scale;
+        let virtual_h = 160. * scale;
+        let _ = cr.save();
+        cr.scale(f64::from(width) / virtual_w, f64::from(height) / virtual_h);
+        draw_paper(
+            area,
+            cr,
+            (virtual_w.round() as i32, virtual_h.round() as i32),
+            &config,
+            color.get(),
+            seed.get(),
+            crate::notebook::Binding::Spiral,
+            &rule_sync,
+        );
+        let _ = cr.restore();
+    });
+    area
 }
 
-pub fn paper_background_for(
+pub fn paper_background_synced(
     config: Rc<RefCell<Config>>,
     color: Rc<std::cell::Cell<NoteColor>>,
     seed: Rc<std::cell::Cell<u64>>,
     binding: impl Fn(&Config) -> crate::notebook::Binding + 'static,
+    rule_sync: Rc<RefCell<Option<RuleSync>>>,
 ) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
-    area.set_draw_func(move |_, cr, width, height| {
+    area.set_draw_func(move |area, cr, width, height| {
         let config = config.borrow();
-        if config.theme == Theme::Notebook {
-            crate::notebook::paper(
-                cr,
-                width,
-                height,
-                &config,
-                color.get(),
-                seed.get(),
-                binding(&config),
-            );
-            return;
-        }
-        let wavy = config.theme == Theme::Playful && !config.clean_playful();
-        // As in Notebook, convert the allocation back to design units once.
-        // GTK already accounts for the display's own scale.
-        let scale = crate::edge_surface::ui_scale();
-        let width = f64::from(width) / scale;
-        let height = f64::from(height) / scale;
-        let inset = if wavy { 20. } else { 16. };
-        let w = (width - inset).max(1.);
-        let h = (height - inset).max(1.);
-        let _ = cr.save();
-        cr.scale(scale, scale);
-        cr.translate(8., 8.);
-        if config.clean_playful() {
-            // A spread shadow stays inside the existing transparent drawing margin.
-            for spread in (1..=6).rev() {
-                let spread = f64::from(spread);
-                let _ = cr.save();
-                cr.translate(-spread / 2., 2. - spread / 2.);
-                note_outline(cr, w + spread, h + spread, &config, seed.get());
-                cr.set_source_rgba(0.12, 0.17, 0.14, 0.018);
-                let _ = cr.fill();
-                let _ = cr.restore();
-            }
-        } else if wavy {
+        draw_paper(
+            area,
+            cr,
+            (width, height),
+            &config,
+            color.get(),
+            seed.get(),
+            binding(&config),
+            &rule_sync,
+        );
+    });
+    area
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_paper(
+    area: &gtk::DrawingArea,
+    cr: &gtk::cairo::Context,
+    (width, height): (i32, i32),
+    config: &Config,
+    color: NoteColor,
+    seed: u64,
+    binding: crate::notebook::Binding,
+    rule_sync: &Rc<RefCell<Option<RuleSync>>>,
+) {
+    let scale = crate::edge_surface::ui_scale();
+    let rule_layout = if matches!(config.paper, Paper::Grid | Paper::Ruled) {
+        rule_sync
+            .borrow()
+            .as_ref()
+            .and_then(|sync| compute_rule_layout(area, sync, scale))
+    } else {
+        None
+    };
+    if config.theme == Theme::Notebook {
+        crate::notebook::paper(
+            cr,
+            (width, height),
+            config,
+            color,
+            seed,
+            binding,
+            rule_layout,
+        );
+        return;
+    }
+    let wavy = config.theme == Theme::Playful && !config.clean_playful();
+    // As in Notebook, convert the allocation back to design units once.
+    // GTK already accounts for the display's own scale.
+    let width = f64::from(width) / scale;
+    let height = f64::from(height) / scale;
+    let inset = if wavy { 20. } else { 16. };
+    let w = (width - inset).max(1.);
+    let h = (height - inset).max(1.);
+    let _ = cr.save();
+    cr.scale(scale, scale);
+    cr.translate(8., 8.);
+    if config.clean_playful() {
+        // A spread shadow stays inside the existing transparent drawing margin.
+        for spread in (1..=6).rev() {
+            let spread = f64::from(spread);
             let _ = cr.save();
-            cr.translate(6., 7.);
-            note_outline(cr, w, h, &config, seed.get());
-            cr.set_source_rgba(0.12, 0.16, 0.13, 0.45);
+            cr.translate(-spread / 2., 2. - spread / 2.);
+            note_outline(cr, w + spread, h + spread, config, seed);
+            cr.set_source_rgba(0.12, 0.17, 0.14, 0.018);
             let _ = cr.fill();
             let _ = cr.restore();
-        } else {
-            for offset in (1..=5).rev() {
-                let _ = cr.save();
-                cr.translate(0., f64::from(offset));
-                note_outline(cr, w, h, &config, seed.get());
-                let alpha = if config.theme == Theme::Paper {
-                    0.032
-                } else if dark(&config) {
-                    0.045
-                } else {
-                    0.025
-                };
-                cr.set_source_rgba(0.16, 0.18, 0.22, alpha);
-                let _ = cr.fill();
-                let _ = cr.restore();
-            }
         }
-        note_outline(cr, w, h, &config, seed.get());
-        let (r, g, b, a) = match config.theme {
-            Theme::Minimal if dark(&config) => (39. / 255., 44. / 255., 50. / 255., 1.),
-            Theme::Minimal => (1., 1., 1., 1.),
-            Theme::Paper | Theme::Notebook => (1., 0.966, 0.864, 1.),
-            Theme::Playful => {
-                let (r, g, b) = color.get().fill();
-                (r, g, b, 1.)
-            }
-        };
-        if config.clean_playful() {
-            let fill = gtk::cairo::LinearGradient::new(0., 0., w * 0.35, h);
-            fill.add_color_stop_rgb(
-                0.,
-                r + (1. - r) * 0.08,
-                g + (1. - g) * 0.08,
-                b + (1. - b) * 0.08,
-            );
-            fill.add_color_stop_rgb(0.65, r, g, b);
-            fill.add_color_stop_rgb(1., r * 0.975, g * 0.975, b * 0.975);
-            let _ = cr.set_source(&fill);
-        } else {
-            cr.set_source_rgba(r, g, b, a);
-        }
-        let _ = cr.fill_preserve();
-        if config.clean_playful() {
-            cr.set_source_rgba(0.12, 0.16, 0.13, 0.12);
-            cr.set_line_width(0.8);
-        } else if wavy {
-            cr.set_source_rgb(0.10, 0.12, 0.11);
-            cr.set_line_width(3.2);
-        } else if config.theme == Theme::Minimal && dark(&config) {
-            cr.set_source_rgba(0.75, 0.80, 0.86, 0.12);
-            cr.set_line_width(0.7);
-        } else {
-            cr.set_source_rgba(
-                0.22,
-                0.24,
-                0.27,
-                if config.theme == Theme::Minimal && !dark(&config) {
-                    0.12
-                } else {
-                    0.16
-                },
-            );
-            cr.set_line_width(0.7);
-        }
-        let _ = cr.stroke_preserve();
-        cr.clip();
-        {
-            if config.theme == Theme::Minimal && dark(&config) {
-                cr.set_source_rgba(0.82, 0.87, 0.92, 0.14);
+    } else if wavy {
+        let _ = cr.save();
+        cr.translate(6., 7.);
+        note_outline(cr, w, h, config, seed);
+        cr.set_source_rgba(0.12, 0.16, 0.13, 0.45);
+        let _ = cr.fill();
+        let _ = cr.restore();
+    } else {
+        for offset in (1..=5).rev() {
+            let _ = cr.save();
+            cr.translate(0., f64::from(offset));
+            note_outline(cr, w, h, config, seed);
+            let alpha = if config.theme == Theme::Paper {
+                0.032
+            } else if dark(config) {
+                0.045
             } else {
-                cr.set_source_rgba(0.25, 0.27, 0.32, 0.14);
-            }
-            cr.set_line_width(0.7);
-            // Let the clip path trim the pattern at torn and wavy edges.
-            let (width, height) = (width.ceil() as i32, height.ceil() as i32);
-            match config.paper {
-                Paper::Plain => {}
-                Paper::Dots => {
-                    for x in (16..width).step_by(20) {
-                        for y in (60..height).step_by(20) {
-                            cr.arc(f64::from(x), f64::from(y), 1., 0., std::f64::consts::TAU);
-                            let _ = cr.fill();
-                        }
+                0.025
+            };
+            cr.set_source_rgba(0.16, 0.18, 0.22, alpha);
+            let _ = cr.fill();
+            let _ = cr.restore();
+        }
+    }
+    note_outline(cr, w, h, config, seed);
+    let (r, g, b, a) = match config.theme {
+        Theme::Minimal if dark(config) => (39. / 255., 44. / 255., 50. / 255., 1.),
+        Theme::Minimal => (1., 1., 1., 1.),
+        Theme::Paper | Theme::Notebook => (1., 0.966, 0.864, 1.),
+        Theme::Playful => {
+            let (r, g, b) = color.fill();
+            (r, g, b, 1.)
+        }
+    };
+    if config.clean_playful() {
+        let fill = gtk::cairo::LinearGradient::new(0., 0., w * 0.35, h);
+        fill.add_color_stop_rgb(
+            0.,
+            r + (1. - r) * 0.08,
+            g + (1. - g) * 0.08,
+            b + (1. - b) * 0.08,
+        );
+        fill.add_color_stop_rgb(0.65, r, g, b);
+        fill.add_color_stop_rgb(1., r * 0.975, g * 0.975, b * 0.975);
+        let _ = cr.set_source(&fill);
+    } else {
+        cr.set_source_rgba(r, g, b, a);
+    }
+    let _ = cr.fill_preserve();
+    if config.clean_playful() {
+        cr.set_source_rgba(0.12, 0.16, 0.13, 0.12);
+        cr.set_line_width(0.8);
+    } else if wavy {
+        cr.set_source_rgb(0.10, 0.12, 0.11);
+        cr.set_line_width(3.2);
+    } else if config.theme == Theme::Minimal && dark(config) {
+        cr.set_source_rgba(0.75, 0.80, 0.86, 0.12);
+        cr.set_line_width(0.7);
+    } else {
+        cr.set_source_rgba(
+            0.22,
+            0.24,
+            0.27,
+            if config.theme == Theme::Minimal && !dark(config) {
+                0.12
+            } else {
+                0.16
+            },
+        );
+        cr.set_line_width(0.7);
+    }
+    let _ = cr.stroke_preserve();
+    cr.clip();
+    {
+        if config.theme == Theme::Minimal && dark(config) {
+            cr.set_source_rgba(0.82, 0.87, 0.92, 0.14);
+        } else {
+            cr.set_source_rgba(0.25, 0.27, 0.32, 0.14);
+        }
+        cr.set_line_width(0.7);
+        // Let the clip path trim the pattern at torn and wavy edges.
+        let (width, height) = (width.ceil() as i32, height.ceil() as i32);
+        match config.paper {
+            Paper::Plain => {}
+            Paper::Dots => {
+                for x in (16..width).step_by(20) {
+                    for y in (60..height).step_by(20) {
+                        cr.arc(f64::from(x), f64::from(y), 1., 0., std::f64::consts::TAU);
+                        let _ = cr.fill();
                     }
                 }
-                Paper::Grid | Paper::Ruled => {
+            }
+            Paper::Grid | Paper::Ruled => {
+                if let Some((body_y, first_y, pitch)) = rule_layout {
+                    let mut y = first_y;
+                    while y < h {
+                        let sy = y.floor() + 0.5;
+                        cr.move_to(0., sy);
+                        cr.line_to(w, sy);
+                        y += pitch;
+                    }
+                    if config.paper == Paper::Grid {
+                        let top = body_y.max(48.);
+                        let mut x = 16.0_f64;
+                        while x < w {
+                            let sx = x.floor() + 0.5;
+                            cr.move_to(sx, top);
+                            cr.line_to(sx, h);
+                            x += pitch;
+                        }
+                    }
+                } else {
                     for y in (60..height).step_by(24) {
-                        cr.move_to(0., f64::from(y));
-                        cr.line_to(w, f64::from(y));
+                        let sy = f64::from(y) + 0.5;
+                        cr.move_to(0., sy);
+                        cr.line_to(w, sy);
                     }
                     if config.paper == Paper::Grid {
                         for x in (16..width).step_by(24) {
-                            cr.move_to(f64::from(x), 48.);
-                            cr.line_to(f64::from(x), h);
+                            let sx = f64::from(x) + 0.5;
+                            cr.move_to(sx, 48.);
+                            cr.line_to(sx, h);
                         }
                     }
-                    let _ = cr.stroke();
                 }
+                let _ = cr.stroke();
             }
         }
-        if config.theme != Theme::Playful {
-            let (r, g, b) = color.get().accent();
-            let (r, g, b) = (
-                f64::from(r) / 255.,
-                f64::from(g) / 255.,
-                f64::from(b) / 255.,
-            );
-            cr.set_source_rgb(r, g, b);
-            if config.theme == Theme::Minimal {
-                cr.rectangle(0., 0., w, 5.);
-            } else {
-                cr.rectangle(0., 0., 9., h);
-            }
-            let _ = cr.fill();
+    }
+    if config.theme != Theme::Playful {
+        let (r, g, b) = color.accent();
+        let (r, g, b) = (
+            f64::from(r) / 255.,
+            f64::from(g) / 255.,
+            f64::from(b) / 255.,
+        );
+        cr.set_source_rgb(r, g, b);
+        if config.theme == Theme::Minimal {
+            cr.rectangle(0., 0., w, 5.);
+        } else {
+            cr.rectangle(0., 0., 9., h);
         }
-        let _ = cr.restore();
-    });
-    area
+        let _ = cr.fill();
+    }
+    let _ = cr.restore();
 }
 
 /// The paper, its shadow and its clipping path share this outline.
@@ -587,5 +724,22 @@ fn edge_path(
                 p2.1,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ruled_pitch;
+    use crate::config::NoteTextSize;
+    use crate::note_session::checklist_indent_px;
+
+    #[test]
+    fn checklist_indent_and_ruled_pitch_scale_with_text_size() {
+        assert_eq!(checklist_indent_px(NoteTextSize::Small), 17);
+        assert_eq!(checklist_indent_px(NoteTextSize::Medium), 20);
+        assert_eq!(checklist_indent_px(NoteTextSize::Large), 22);
+        assert_eq!(ruled_pitch(NoteTextSize::Small), 20);
+        assert_eq!(ruled_pitch(NoteTextSize::Medium), 24);
+        assert_eq!(ruled_pitch(NoteTextSize::Large), 28);
     }
 }

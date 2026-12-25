@@ -138,7 +138,7 @@ impl PositionControls {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
         let edges = choices(&["Left", "Right", "Top", "Bottom"], 0);
         let presets = choices(&["Top", "Center", "Bottom"], 1);
-        section(&root, "Edge", &edges.0);
+        section(&root, "Screen edge", &edges.0);
         let position = gtk::Box::new(gtk::Orientation::Vertical, 10);
         position.append(&presets.0);
         let move_button = gtk::Button::with_label("Reposition");
@@ -291,7 +291,7 @@ pub fn build(
             ..config.clone()
         };
         let sample = Rc::new(RefCell::new(sample));
-        let paper = appearance::paper_background(
+        let paper = appearance::paper_preview(
             sample.clone(),
             Rc::new(Cell::new(NoteColor::Green)),
             Rc::new(Cell::new(1)),
@@ -331,11 +331,12 @@ pub fn build(
         &["Clean", "Wavy"],
         usize::from(config.playful_edges == PlayfulEdges::Wavy),
     );
-    section(&playful_row, "Edges", &playful_edges.0);
+    section(&playful_row, "Note edges", &playful_edges.0);
     playful_row.set_visible(config.theme == Theme::Playful);
     root.append(&playful_row);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let label = gtk::Label::new(Some("Reduce motion"));
+    label.add_css_class("setting-label");
     label.set_xalign(0.);
     label.set_hexpand(true);
     let switch = gtk::Switch::new();
@@ -478,6 +479,7 @@ pub fn build(
     ] {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let text = gtk::Label::new(Some(label));
+        text.add_css_class("setting-label");
         text.set_hexpand(true);
         text.set_xalign(0.);
         let switch = gtk::Switch::new();
@@ -545,7 +547,7 @@ pub fn build(
 
 fn section(root: &gtk::Box, name: &str, control: &impl IsA<gtk::Widget>) {
     // Give the four-way choices and position presets the drawer's full width.
-    let stacked = matches!(name, "Edge" | "Position" | "Auto-close");
+    let stacked = matches!(name, "Screen edge" | "Position" | "Auto-close");
     let box_ = gtk::Box::new(
         if stacked {
             gtk::Orientation::Vertical

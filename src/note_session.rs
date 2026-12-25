@@ -458,6 +458,15 @@ impl NoteSession {
             }
         }
         self.move_cursor_past_checklist_marker();
+        if let Some(view) = self
+            .views
+            .borrow()
+            .iter()
+            .filter_map(|v| v.upgrade())
+            .find(|v| v.buffer() == self.body)
+        {
+            refresh_list_indents(&view);
+        }
         self.decorating.set(false);
     }
 
@@ -631,6 +640,153 @@ impl Drop for NoteSession {
     }
 }
 
+pub fn checklist_indent_px(size: crate::config::NoteTextSize) -> i32 {
+    match size {
+        crate::config::NoteTextSize::Small => 17,
+        crate::config::NoteTextSize::Medium => 20,
+        crate::config::NoteTextSize::Large => 22,
+    }
+}
+
+pub fn hanging_list_prefix(line: &str) -> Option<&str> {
+    if line.starts_with("- [ ] ") || line.starts_with("- [x] ") {
+        return None;
+    }
+    if line.starts_with("- ") || line.starts_with("* ") {
+        return Some(&line[..2]);
+    }
+    let dot = line.find(". ")?;
+    let digits = &line[..dot];
+    if !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && digits.parse::<u32>().is_ok()
+    {
+        Some(&line[..dot + 2])
+    } else {
+        None
+    }
+}
+
+pub fn refresh_list_indents(view: &gtk::TextView) {
+    let buffer = view.buffer();
+    let table = buffer.tag_table();
+    let mut existing = Vec::new();
+    table.foreach(|tag| {
+        if tag
+            .name()
+            .is_some_and(|name| name.starts_with("list-indent-"))
+        {
+            existing.push(tag.clone());
+        }
+    });
+    let (doc_start, doc_end) = buffer.bounds();
+    for tag in existing {
+        buffer.remove_tag(&tag, &doc_start, &doc_end);
+    }
+    for line in 0..buffer.line_count() {
+        let Some(start) = buffer.iter_at_line(line) else {
+            continue;
+        };
+        if crate::checklist::checked(&start).is_some() {
+            continue;
+        }
+        let mut end = start;
+        end.forward_to_line_end();
+        let text = buffer.text(&start, &end, false);
+        let Some(prefix) = hanging_list_prefix(text.as_str()) else {
+            continue;
+        };
+        let width = view.create_pango_layout(Some(prefix)).pixel_size().0;
+        if width <= 0 {
+            continue;
+        }
+        let name = format!("list-indent-{width}");
+        let tag = table.lookup(&name).unwrap_or_else(|| {
+            let tag = gtk::TextTag::builder().name(&name).indent(-width).build();
+            table.add(&tag);
+            tag
+        });
+        buffer.apply_tag(&tag, &start, &end);
+    }
+}
+
+pub fn bind_checklist_gutter(view: &gtk::TextView) {
+    let click = gtk::GestureClick::new();
+    click.set_button(1);
+    click.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let weak = view.downgrade();
+    click.connect_pressed(move |gesture, _, x, y| {
+        let Some(view) = weak.upgrade() else {
+            return;
+        };
+        if !view.is_editable() {
+            return;
+        }
+        let (bx, by) = view.window_to_buffer_coords(
+            gtk::TextWindowType::Widget,
+            x.round() as i32,
+            y.round() as i32,
+        );
+        let buffer = view.buffer();
+        let min_half = crate::edge_surface::scale_px(11);
+        let fallback_end = view.left_margin() + crate::edge_surface::scale_px(22);
+        let mut best: Option<(i32, gtk::CheckButton)> = None;
+        for line in 0..buffer.line_count() {
+            let Some(start) = buffer.iter_at_line(line) else {
+                continue;
+            };
+            if crate::checklist::checked(&start).is_none() {
+                continue;
+            }
+            let Some(anchor) = start.child_anchor() else {
+                continue;
+            };
+            let (line_y, line_h) = view.line_yrange(&start);
+            let mid_y = line_y + line_h / 2;
+            let half = (line_h / 2).max(min_half);
+            let distance = (by - mid_y).abs();
+            if distance > half {
+                continue;
+            }
+            let mut after = start;
+            after.forward_char();
+            let after_x = view.iter_location(&after).x();
+            let gutter_end = if after_x > 0 { after_x } else { fallback_end };
+            if bx >= gutter_end {
+                continue;
+            }
+            let Some(button) = anchor.widgets().into_iter().find_map(|w| {
+                (w.ancestor(gtk::TextView::static_type()).as_ref() == Some(view.upcast_ref()))
+                    .then(|| w.downcast::<gtk::CheckButton>().ok())
+                    .flatten()
+            }) else {
+                continue;
+            };
+            if best.as_ref().is_none_or(|(prev, _)| distance < *prev) {
+                best = Some((distance, button));
+            }
+        }
+        if let Some((_, button)) = best {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            button.set_active(!button.is_active());
+        }
+    });
+    view.add_controller(click);
+}
+
+pub fn set_checklist_indent(buffer: &gtk::TextBuffer, size: crate::config::NoteTextSize) {
+    let indent = -crate::edge_surface::scale_px(checklist_indent_px(size));
+    if let Some(tag) = buffer.tag_table().lookup("check-item") {
+        tag.set_indent(indent);
+    } else {
+        let tag = gtk::TextTag::builder()
+            .name("check-item")
+            .indent(indent)
+            .build();
+        buffer.tag_table().add(&tag);
+    }
+}
+
 pub fn decorate_checklists(buffer: &gtk::TextBuffer) {
     let tag = buffer.tag_table().lookup("completed").unwrap_or_else(|| {
         let tag = gtk::TextTag::builder().name("completed").build();
@@ -641,7 +797,9 @@ pub fn decorate_checklists(buffer: &gtk::TextBuffer) {
     let item = buffer.tag_table().lookup("check-item").unwrap_or_else(|| {
         let tag = gtk::TextTag::builder()
             .name("check-item")
-            .indent(-crate::edge_surface::scale_px(26))
+            .indent(-crate::edge_surface::scale_px(checklist_indent_px(
+                crate::config::NoteTextSize::Medium,
+            )))
             .build();
         buffer.tag_table().add(&tag);
         tag
@@ -705,6 +863,19 @@ pub fn readonly_checklists(view: &gtk::TextView) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hanging_list_prefix_matches_bullets_and_numbers_only() {
+        assert_eq!(hanging_list_prefix("- item"), Some("- "));
+        assert_eq!(hanging_list_prefix("* star"), Some("* "));
+        assert_eq!(hanging_list_prefix("1. one"), Some("1. "));
+        assert_eq!(hanging_list_prefix("12. twelve"), Some("12. "));
+        assert_eq!(hanging_list_prefix("- [ ] check"), None);
+        assert_eq!(hanging_list_prefix("- [x] done"), None);
+        assert_eq!(hanging_list_prefix("Version 2.1"), None);
+        assert_eq!(hanging_list_prefix("-2. negative"), None);
+        assert_eq!(hanging_list_prefix("plain"), None);
+    }
 
     #[test]
     #[ignore = "requires a GTK display; uses a disposable database"]

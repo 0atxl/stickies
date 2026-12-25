@@ -1,6 +1,6 @@
 .management {
   /* Paper supplies the defaults. */
-  --app-bg: #fff7e9; --ink: #302922; --muted: #82786d;
+  --app-bg: #fff7e9; --ink: #302922; --muted: #6f665c;
   --hairline: #ece3d5; --selected: #ffe6c9; --focus: #f77f25;
   background: var(--app-bg); color: var(--ink); font-family: Inter, sans-serif;
   font-size: 13px; border-radius: 12px;
@@ -12,20 +12,21 @@
 .management .note-list { background: transparent; padding: 8px 10px 10px; }
 .management .list-column { border-right: 1px solid var(--hairline); }
 .management .note-list row {
-  padding: 0 0 5px; margin: 0 0 5px; border: none; border-radius: 0;
+  padding: 0 0 2px; margin: 0 0 2px; border: none; border-bottom: 1px solid var(--hairline); border-radius: 0;
   background: transparent; color: var(--ink);
 }
+.management .note-list row:last-child { padding-bottom: 0; margin-bottom: 0; border-bottom: none; }
 .management .note-list row:selected { background: transparent; }
 .management .note-list row:selected .row-content { background: var(--selected); }
-.management .row-content { min-height: 55px; padding: 0 10px 0 0; border-radius: 8px; }
+.management .row-content { min-height: 48px; padding: 0 10px 0 0; border-radius: 8px; }
 .management .row-title { font-size: 14px; font-weight: 700; }
 .management .row-snippet { font-size: 11px; }
 .management .row-date { font-size: 10px; color: var(--muted); font-weight: 400; }
-.management .tag-bar { min-width: 4px; border-radius: 2px; margin: 12px 10px 12px 7px; }
+.management .tag-bar { min-width: 4px; border-radius: 2px; margin: 10px 10px 10px 7px; }
 .management .editor-region { padding: 10px 18px 8px; }
 .management .inline-content { padding: 26px 26px 24px; }
-.management .inline-title { background: transparent; color: var(--ink); border: none; border-radius: 3px; box-shadow: none; padding: 0; min-height: 32px; font-size: 23px; font-weight: 400; }
-.management .inline-body, .management .inline-body text { background: transparent; color: var(--ink); font-size: 21px; caret-color: var(--ink); }
+.management .inline-title { background: transparent; color: var(--ink); border: none; border-radius: 3px; box-shadow: none; padding: 0; min-height: 32px; font-size: 22px; font-weight: 400; }
+.management .inline-body, .management .inline-body text { background: transparent; color: var(--ink); font-size: 14px; caret-color: var(--ink); }
 .management .metadata { font-size: 10px; }
 .management .save-state { font-size: 11px; min-height: 16px; }
 .management .save-state.error { color: #b54343; }
@@ -64,7 +65,7 @@
 .management toast { padding: 4px 8px; border-spacing: 4px; border-radius: 12px; margin-bottom: 16px; font-size: 12px; }
 .management toast button { min-width: 24px; min-height: 24px; padding: 2px 6px; color: inherit; }
 
-.management .collection-filters { padding: 10px 10px 8px; border-bottom: 1px solid var(--hairline); }
+.management .collection-filters { padding: 10px 10px; border-bottom: 1px solid var(--hairline); }
 .management .collection-filters button { min-height: 24px; padding: 0 11px; font-size: 12px; border: none; box-shadow: none; background: transparent; color: var(--muted); border-radius: 16px; }
 .management .collection-filters button.selected { background: var(--focus); color: white; }
 .management .save-indicator { min-height: 16px; color: var(--muted); font-size: 12px; }
@@ -77,7 +78,8 @@
 .management .archive-badge { opacity: .65; }
 
 .management.minimal .appearance-panel { background: var(--panel-bg); }
-.management.minimal switch { background: var(--selected); }
+.management.minimal:not(.minimal-dark) switch { background: #cfd6de; }
+.management.minimal-dark switch { background: var(--selected); }
 .management.minimal switch:checked { background: var(--focus); }
 
 .management.minimal .segments button:checked,
@@ -97,20 +99,23 @@
 .management:not(.minimal):not(.playful):not(.notebook) .inline-content { padding: 24px 24px 22px 32px; }
 
 /* Playful */
-.management.playful { --app-bg: #fffefe; --ink: #202923; --muted: #77797c; --hairline: #e6e1e5; --selected: var(--rail-selected); --focus: #ff4f91; }
+.management.playful { --app-bg: #fffefe; --ink: #202923; --muted: #66686b; --hairline: #e6e1e5; --selected: var(--rail-selected); --focus: #ff4f91; }
 .management.playful .search-field { background: white; }
 .management.playful .collection-filters button.selected { color: var(--ink); }
-.management.playful .tag-bar { min-width: 11px; min-height: 11px; border-radius: 50%; margin: 22px 10px; }
+.management.playful .tag-bar { min-width: 11px; min-height: 11px; border-radius: 50%; margin: 18px 10px; }
 
 /* Minimal */
 .management.minimal:not(.minimal-dark) {
-  --app-bg: #fdfdfe; --ink: #252c34; --muted: #727b86;
+  --app-bg: #fdfdfe; --ink: #252c34; --muted: #5f6873;
   --hairline: #e0e5ec; --selected: #eaf3ff; --focus: #1687ff; --panel-bg: #ffffff;
 }
+.management.minimal:not(.minimal-dark) .collection-filters button.selected { background: #0b6bd6; color: #ffffff; }
+.management.minimal:not(.minimal-dark) .note-white .tag-bar { box-shadow: inset 0 0 0 1px alpha(#252c34, .22); }
 .management.minimal-dark {
   --app-bg: #20242a; --ink: #edf0f4; --muted: #abb4c0;
   --hairline: #414953; --selected: #34465e; --focus: #66adff; --panel-bg: #272c32;
 }
+.management.minimal-dark .note-black .tag-bar { box-shadow: inset 0 0 0 1px alpha(#edf0f4, .22); }
 .management.minimal-dark .collection-filters button.selected { color: #17212d; }
 
 /* Settings */
@@ -123,7 +128,10 @@
 .management .appearance-panel button:hover { background-color: alpha(var(--ink), .08); }
 .management .appearance-panel .github-footer { color: var(--muted); font-size: 12px; padding: 6px 8px; }
 
-.management .setting-row .setting-label { font-size: 12px; font-weight: 400; }
+.management .setting-row .setting-label { font-size: 13px; font-weight: 500; }
 .management .setting-row { min-height: 28px; }
-.management .sort-toggle { min-height: 28px; padding: 0 10px; border-radius: 8px; background: var(--selected); border: 1px solid var(--hairline); box-shadow: none; font-size: 12px; font-weight: 600; color: var(--ink); }
+.management .sort-toggle { min-height: 28px; padding: 0 10px; border-radius: 8px; background: transparent; border: 1px solid var(--hairline); box-shadow: none; font-size: 12px; font-weight: 600; color: var(--ink); }
 .management .sort-toggle:hover { background-color: alpha(var(--ink), .08); }
+.management .preview-footer { margin-top: 6px; margin-bottom: 4px; }
+.management searchentry:focus-within { outline: 1px solid var(--focus); outline-offset: -1px; }
+.management row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

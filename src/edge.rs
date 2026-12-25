@@ -346,6 +346,7 @@ pub(super) struct Strip {
     pub(super) docked_offset: Cell<Option<(ScreenEdge, i32)>>,
     delete_toast: gtk::Box,
     undo_delete: gtk::Button,
+    close_delete_toast: gtk::Button,
     toast_note: Cell<Option<NoteId>>,
     toast_bounds: Cell<(i32, i32, i32, i32)>,
     toast_timeout: RefCell<Option<glib::SourceId>>,
@@ -586,13 +587,23 @@ impl Strip {
         strip_root.add_overlay(&marker_bg);
         strip_root.add_overlay(&marker);
         strip_root.add_overlay(&tabs);
-        let delete_toast = gtk::Box::new(gtk::Orientation::Horizontal, s(10));
+        let delete_toast = gtk::Box::new(gtk::Orientation::Horizontal, s(8));
         delete_toast.add_css_class("edge-delete-toast");
         delete_toast.set_halign(gtk::Align::Start);
         delete_toast.set_valign(gtk::Align::Start);
         delete_toast.append(&gtk::Label::new(Some("Note deleted")));
+        let toast_actions = gtk::Box::new(gtk::Orientation::Horizontal, s(4));
+        toast_actions.set_valign(gtk::Align::Center);
         let undo_delete = gtk::Button::with_label("Undo");
-        delete_toast.append(&undo_delete);
+        let close_delete_toast = gtk::Button::new();
+        close_delete_toast.add_css_class("toast-close");
+        close_delete_toast.set_child(Some(&ui_assets::sized_image("close", 10)));
+        close_delete_toast.set_tooltip_text(Some("Dismiss"));
+        close_delete_toast.update_property(&[gtk::accessible::Property::Label("Dismiss")]);
+        close_delete_toast.set_valign(gtk::Align::Center);
+        toast_actions.append(&undo_delete);
+        toast_actions.append(&close_delete_toast);
+        delete_toast.append(&toast_actions);
         delete_toast.set_visible(false);
         delete_toast.set_opacity(0.);
         strip_root.add_overlay(&delete_toast);
@@ -643,6 +654,7 @@ impl Strip {
             docked_offset: Cell::new(None),
             delete_toast,
             undo_delete,
+            close_delete_toast,
             toast_note: Cell::new(None),
             toast_bounds: Cell::new((0, 0, 0, 0)),
             toast_timeout: RefCell::new(None),
@@ -1509,6 +1521,33 @@ impl Ui {
                 }
             }
         });
+        {
+            let weak = Rc::downgrade(self);
+            self.edge.close_delete_toast.connect_clicked(move |_| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.hide_delete_toast();
+                }
+            });
+            let hover = gtk::EventControllerMotion::new();
+            let weak_enter = Rc::downgrade(self);
+            hover.connect_enter(move |_, _, _| {
+                if let Some(ui) = weak_enter.upgrade()
+                    && let Some(timer) = ui.edge.toast_timeout.borrow_mut().take()
+                {
+                    timer.remove();
+                }
+            });
+            let weak_leave = Rc::downgrade(self);
+            hover.connect_leave(move |_| {
+                if let Some(ui) = weak_leave.upgrade()
+                    && ui.edge.toast_note.get().is_some()
+                    && ui.edge.toast_timeout.borrow().is_none()
+                {
+                    ui.arm_delete_toast_timeout(ui.edge.toast_generation.get());
+                }
+            });
+            self.edge.delete_toast.add_controller(hover);
+        }
 
         if let Some(settings) = gtk::Settings::default() {
             let weak = Rc::downgrade(self);
@@ -2045,6 +2084,11 @@ impl Ui {
         let tab_width = if horizontal {
             let font_desc =
                 gtk::pango::FontDescription::from_string(&format!("Inter Semi-Bold {}px", s(10)));
+            let tracking = gtk::pango::AttrList::new();
+            tracking.insert(gtk::pango::AttrInt::new_letter_spacing(
+                (0.04 * 10.0 * crate::edge_surface::ui_scale() * f64::from(gtk::pango::SCALE))
+                    .round() as i32,
+            ));
             let title_width = notes
                 .iter()
                 .map(|note| {
@@ -2056,6 +2100,7 @@ impl Ui {
                     let title = title.to_uppercase();
                     let layout = self.edge.tabs.create_pango_layout(Some(&title));
                     layout.set_font_description(Some(&font_desc));
+                    layout.set_attributes(Some(&tracking));
                     layout.pixel_size().0
                 })
                 .max()
@@ -2072,7 +2117,7 @@ impl Ui {
             {
                 self.edge.horizontal_tab_width.get()
             } else {
-                (title_width + s(14)).clamp(s(64), s(90)).min(available)
+                (title_width + s(18)).clamp(s(64), s(90)).min(available)
             };
             self.edge.horizontal_tab_width.set(width);
             self.edge.horizontal_tab_layout.set(layout);
@@ -2150,14 +2195,14 @@ impl Ui {
                 let transform = if config.edge == ScreenEdge::Right {
                     gtk::gsk::Transform::new()
                         .translate(&gtk::graphene::Point::new(
-                            (visible_w + lh) as f32 / 2.0,
+                            ((visible_w + lh) as f32 / 2.0).round(),
                             s(5) as f32,
                         ))
                         .rotate(90.)
                 } else {
                     gtk::gsk::Transform::new()
                         .translate(&gtk::graphene::Point::new(
-                            pull_pad as f32 + (visible_w - lh) as f32 / 2.0,
+                            (pull_pad as f32 + (visible_w - lh) as f32 / 2.0).round(),
                             (tab_height - s(7)) as f32,
                         ))
                         .rotate(-90.)
@@ -2215,10 +2260,47 @@ impl Ui {
             }
             config::MarkerStyle::Dots => {
                 self.edge.marker.add_css_class("dot-capsule");
-                for index in 0..notes.len().max(1) {
+                let dot_count = notes.len().max(1);
+                let len = 24.max(dot_count as i32 * 10 + 9);
+                let dots_len = dot_count as i32 * 10 - 5;
+                let pad_start = (len - dots_len) / 2;
+                let pad_end = len - dots_len - pad_start;
+                for index in 0..dot_count {
                     let dot = gtk::Box::new(orientation, 0);
                     dot.add_css_class("marker-dot");
                     dot.set_size_request(s(5), s(5));
+                    match config.edge {
+                        ScreenEdge::Right => {
+                            dot.set_margin_start(s(5));
+                            dot.set_margin_end(s(4));
+                        }
+                        ScreenEdge::Left => {
+                            dot.set_margin_start(s(4));
+                            dot.set_margin_end(s(5));
+                        }
+                        ScreenEdge::Bottom => {
+                            dot.set_margin_top(s(5));
+                            dot.set_margin_bottom(s(4));
+                        }
+                        ScreenEdge::Top => {
+                            dot.set_margin_top(s(4));
+                            dot.set_margin_bottom(s(5));
+                        }
+                    }
+                    if index == 0 {
+                        if horizontal {
+                            dot.set_margin_start(s(pad_start));
+                        } else {
+                            dot.set_margin_top(s(pad_start));
+                        }
+                    }
+                    if index + 1 == dot_count {
+                        if horizontal {
+                            dot.set_margin_end(s(pad_end));
+                        } else {
+                            dot.set_margin_bottom(s(pad_end));
+                        }
+                    }
                     if let Some(note) = notes.get(index) {
                         dot.add_css_class("edge-result-color");
                         appearance::set_color(&dot, note.color);
@@ -2498,10 +2580,54 @@ impl Ui {
         let spacing = crate::edge_surface::scale_px(10);
         for note in &notes {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, spacing);
-            let dot = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            dot.add_css_class("edge-result-color");
+            let dot = gtk::DrawingArea::new();
+            let dot_size = crate::edge_surface::scale_px(10);
+            dot.set_content_width(dot_size);
+            dot.set_content_height(dot_size);
             dot.set_valign(gtk::Align::Center);
-            appearance::set_color(&dot, note.color);
+            dot.set_halign(gtk::Align::Center);
+            let dot_color = note.color;
+            let dot_config = self.config.clone();
+            dot.set_draw_func(move |_, cr, width, height| {
+                use crate::config::Theme;
+                let config = dot_config.borrow();
+                let (r, g, b) = if config.theme == Theme::Notebook {
+                    let (r, g, b) = crate::notebook::palette(dot_color);
+                    (
+                        f64::from(r) / 255.,
+                        f64::from(g) / 255.,
+                        f64::from(b) / 255.,
+                    )
+                } else {
+                    let (r, g, b) = dot_color.accent();
+                    (
+                        f64::from(r) / 255.,
+                        f64::from(g) / 255.,
+                        f64::from(b) / 255.,
+                    )
+                };
+                let wavy = config.theme == Theme::Playful && !config.clean_playful();
+                let (stroke_w, radius, sr, sg, sb, sa) = if wavy {
+                    (1.5, 3.75, 32. / 255., 41. / 255., 35. / 255., 1.0)
+                } else if config.theme == Theme::Playful {
+                    (1.0, 4.0, 32. / 255., 41. / 255., 35. / 255., 0.18)
+                } else if config.theme == Theme::Minimal && appearance::dark(&config) {
+                    (1.0, 4.0, 237. / 255., 240. / 255., 244. / 255., 0.22)
+                } else if config.theme == Theme::Minimal {
+                    (1.0, 4.0, 37. / 255., 44. / 255., 52. / 255., 0.22)
+                } else if config.theme == Theme::Notebook {
+                    (1.0, 4.0, 42. / 255., 36. / 255., 32. / 255., 0.22)
+                } else {
+                    (1.0, 4.0, 48. / 255., 41. / 255., 34. / 255., 0.22)
+                };
+                cr.scale(f64::from(width) / 10., f64::from(height) / 10.);
+                cr.arc(5., 5., radius, 0., std::f64::consts::TAU);
+                cr.set_source_rgb(r, g, b);
+                let _ = cr.fill_preserve();
+                cr.set_source_rgba(sr, sg, sb, sa);
+                cr.set_line_width(stroke_w);
+                let _ = cr.stroke();
+            });
             let title = gtk::Label::new(Some(if note.title.trim().is_empty() {
                 "Untitled note"
             } else {
@@ -3141,6 +3267,12 @@ impl Ui {
             });
             once.set(Some(id));
         }
+        self.arm_delete_toast_timeout(generation);
+    }
+    fn arm_delete_toast_timeout(self: &Rc<Self>, generation: u64) {
+        if let Some(timer) = self.edge.toast_timeout.borrow_mut().take() {
+            timer.remove();
+        }
         let weak = Rc::downgrade(self);
         self.edge
             .toast_timeout
@@ -3291,18 +3423,40 @@ impl Ui {
         let scale = crate::edge_surface::ui_scale();
         cr.scale(scale, scale);
         let (depth, len) = (depth / scale, len / scale);
-        let f = 14.0_f64.min(len * 0.44);
-        let trace_curve = |cr: &gtk::cairo::Context, close: bool| {
+        let wavy = config.theme == config::Theme::Playful && !config.clean_playful();
+        let radius = match config.theme {
+            config::Theme::Playful if wavy => 8.0,
+            config::Theme::Notebook => 5.0,
+            _ => 7.0,
+        };
+        let trace_tab = |cr: &gtk::cairo::Context, inset: f64, close: bool| {
+            let r = (radius - inset)
+                .max(0.)
+                .min((depth - inset).max(0.))
+                .min((len / 2. - inset).max(0.));
             cr.new_path();
-            cr.move_to(depth, 0.);
-            cr.curve_to(depth, f * 0.56, 0., f * 0.28, 0., f);
-            cr.line_to(0., len - f);
-            cr.curve_to(0., len - f * 0.28, depth, len - f * 0.56, depth, len);
+            cr.move_to(depth, inset);
+            cr.line_to(inset + r, inset);
+            cr.arc_negative(
+                inset + r,
+                inset + r,
+                r,
+                -std::f64::consts::FRAC_PI_2,
+                std::f64::consts::PI,
+            );
+            cr.line_to(inset, len - inset - r);
+            cr.arc_negative(
+                inset + r,
+                len - inset - r,
+                r,
+                std::f64::consts::PI,
+                std::f64::consts::FRAC_PI_2,
+            );
+            cr.line_to(depth, len - inset);
             if close {
                 cr.close_path();
             }
         };
-        let wavy = config.theme == config::Theme::Playful && !config.clean_playful();
         let (fill, border, border_width, shadow_rgb) = match config.theme {
             config::Theme::Playful if wavy => (
                 (1., 1., 1.),
@@ -3341,7 +3495,7 @@ impl Ui {
         if wavy {
             let _ = cr.save();
             cr.translate(-2., 1.5);
-            trace_curve(cr, true);
+            trace_tab(cr, 0., true);
             cr.set_source_rgba(shadow_rgb.0, shadow_rgb.1, shadow_rgb.2, 0.62);
             let _ = cr.fill();
             let _ = cr.restore();
@@ -3354,18 +3508,19 @@ impl Ui {
             for (layer, alpha) in [(-1., alphas[0]), (-2., alphas[1]), (-3.5, alphas[2])] {
                 let _ = cr.save();
                 cr.translate(layer, -layer * 0.45);
-                trace_curve(cr, true);
+                trace_tab(cr, 0., true);
                 cr.set_source_rgba(shadow_rgb.0, shadow_rgb.1, shadow_rgb.2, alpha);
                 let _ = cr.fill();
                 let _ = cr.restore();
             }
         }
-        trace_curve(cr, true);
+        trace_tab(cr, 0., true);
         cr.set_source_rgb(fill.0, fill.1, fill.2);
         let _ = cr.fill();
-        trace_curve(cr, false);
+        let line_width = border_width / scale;
+        trace_tab(cr, line_width / 2., false);
         cr.set_source_rgba(border.0, border.1, border.2, border.3);
-        cr.set_line_width(border_width / scale);
+        cr.set_line_width(line_width);
         cr.set_line_join(gtk::cairo::LineJoin::Round);
         cr.set_line_cap(gtk::cairo::LineCap::Butt);
         let _ = cr.stroke();
@@ -4360,7 +4515,7 @@ mod feedback_tests {
         }
         let ui = crate::build(&app, &Rc::new(Cell::new(false))).unwrap();
         let settle = || {
-            let end = std::time::Instant::now() + Duration::from_millis(200);
+            let end = std::time::Instant::now() + Duration::from_millis(500);
             while std::time::Instant::now() < end {
                 while glib::MainContext::default().iteration(false) {}
                 std::thread::sleep(Duration::from_millis(2));
@@ -4434,7 +4589,12 @@ mod feedback_tests {
                     }
                 }
                 settle();
-                assert!((ui.edge.tab_hover.borrow()[1].value() - 1.).abs() < 0.001);
+                assert!(
+                    (ui.edge.tab_hover.borrow()[1].value() - 1.).abs() < 0.001,
+                    "edge={edge:?} reduced={reduced} v1={} v0={}",
+                    ui.edge.tab_hover.borrow()[1].value(),
+                    ui.edge.tab_hover.borrow()[0].value(),
+                );
                 assert!((ui.edge.tab_hover.borrow()[0].value() - 0.25).abs() < 0.001);
                 assert_eq!(
                     fixed

@@ -125,7 +125,7 @@ pub fn icon(name: &str, label: &str) -> gtk::Button {
 
 pub fn edge_icon(name: &str, label: &str) -> gtk::Button {
     let image = gtk::DrawingArea::new();
-    let size = crate::edge_surface::scale_px(13);
+    let size = crate::edge_surface::scale_px(14);
     image.set_content_width(size);
     image.set_content_height(size);
     image.set_valign(gtk::Align::Center);
@@ -149,8 +149,12 @@ pub fn edge_icon(name: &str, label: &str) -> gtk::Button {
 }
 
 pub fn image(name: &str) -> gtk::DrawingArea {
+    sized_image(name, 16)
+}
+
+pub fn sized_image(name: &str, logical_px: i32) -> gtk::DrawingArea {
     let image = gtk::DrawingArea::new();
-    let size = crate::edge_surface::scale_px(16);
+    let size = crate::edge_surface::scale_px(logical_px);
     image.set_content_width(size);
     image.set_content_height(size);
     image.set_valign(gtk::Align::Center);
@@ -165,7 +169,7 @@ pub fn image(name: &str) -> gtk::DrawingArea {
 
 // None when Cairo rejects the buffer; the caller then skips drawing that icon.
 fn icon_mask(path: &str, px: i32) -> Option<gtk::cairo::ImageSurface> {
-    let px = px.max(16);
+    let px = px.max(1);
     ICON_MASKS.with(|masks| {
         let key = (path.to_owned(), px);
         if let Some(mask) = masks.borrow().get(&key).cloned() {
@@ -256,8 +260,8 @@ fn set_icon(image: &gtk::DrawingArea, path: &str) {
             .xx()
             .hypot(matrix.yx())
             .max(matrix.xy().hypot(matrix.yy()));
-        let scale = ctm_scale.max(f64::from(widget.scale_factor())).max(2.0);
-        let px = (f64::from(side) * scale).ceil().max(16.) as i32;
+        let scale = ctm_scale.max(f64::from(widget.scale_factor())).max(1.0);
+        let px = (f64::from(side) * scale).round().max(1.) as i32;
         let Some(mask) = icon_mask(&path, px) else {
             return;
         };
@@ -364,6 +368,7 @@ fn refresh_icons_inner(widget: &gtk::Widget, playful: bool, notebook: bool, fill
                             | "restore"
                             | "highlight"
                             | "circle"
+                            | "unlock"
                     )
                 {
                     format!("/dev/stickies/Stickies/icons/playful/{playful_asset}.svg")

@@ -1673,7 +1673,7 @@ mod edge_tests {
         settle();
         let manager = ui.manager.borrow().clone().unwrap();
         let root = manager.window().upcast_ref::<gtk::Widget>();
-        let edges = position_group(root, "Edge");
+        let edges = position_group(root, "Screen edge");
         let presets = position_group(root, "Position");
         let timeouts = position_group(root, "Auto-close");
         assert!(timeouts[2].is_active());

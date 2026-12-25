@@ -41,6 +41,7 @@
   <file>icons/stickies-restore-symbolic.svg</file>
   <file>icons/stickies-highlight-symbolic.svg</file>
   <file>icons/stickies-circle-symbolic.svg</file>
+  <file>icons/stickies-unlock-symbolic.svg</file>
   <file>notebook/cloud.png</file>
   <file>notebook/fibre.png</file>
   <file>notebook/relief.png</file>
@@ -63,4 +64,5 @@
   <file>notebook/icon-search.svg</file>
   <file>notebook/icon-settings.svg</file>
   <file>notebook/icon-sort.svg</file>
+  <file>notebook/icon-unlock.svg</file>
 </gresource></gresources>

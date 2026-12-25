@@ -196,6 +196,7 @@ pub struct NoteControls {
     pub copy: gtk::Button,
     pub archive: Option<gtk::Button>,
     pub restore: Option<gtk::Button>,
+    pub archived_copy: Option<gtk::Button>,
     pub delete: gtk::Button,
     #[cfg(target_os = "windows")]
     pub capture_exclusion: Option<gtk::ToggleButton>,
@@ -225,7 +226,11 @@ impl NoteControls {
         pages.set_vhomogeneous(true);
         pages.set_hexpand(true);
 
-        let normal = gtk::Box::new(
+        let normal = gtk::Box::new(gtk::Orientation::Horizontal, s(2));
+        normal.set_hexpand(true);
+        normal.set_halign(gtk::Align::Fill);
+        normal.set_valign(gtk::Align::Center);
+        let main_actions = gtk::Box::new(
             gtk::Orientation::Horizontal,
             if surface == Surface::Preview {
                 s(4)
@@ -233,8 +238,9 @@ impl NoteControls {
                 s(6)
             },
         );
-        normal.set_halign(gtk::Align::Center);
-        normal.set_valign(gtk::Align::Center);
+        main_actions.set_hexpand(true);
+        main_actions.set_halign(gtk::Align::Center);
+        main_actions.set_valign(gtk::Align::Center);
         pages.add_named(&normal, Some("settings"));
         root.append(&pages);
 
@@ -264,22 +270,28 @@ impl NoteControls {
                 "Always open"
             },
         );
-        pin.set_child(Some(&ui_assets::image("pin")));
+        pin.set_child(Some(&ui_assets::image(if surface == Surface::Preview {
+            "pin"
+        } else {
+            "unlock"
+        })));
         let popout = (surface == Surface::Preview).then(|| ui_assets::icon("popout", "Pop out"));
         let more = footer_button("More");
         more.set_child(Some(&ui_assets::image("more")));
 
-        normal.append(&color);
-        normal.append(&text);
-        normal.append(&checklist);
+        main_actions.append(&color);
+        main_actions.append(&text);
+        main_actions.append(&checklist);
         if surface != Surface::Detached {
-            normal.append(&pin);
+            main_actions.append(&pin);
         } else {
             pin.set_visible(false);
         }
         if let Some(popout) = &popout {
-            normal.append(popout);
+            main_actions.append(popout);
         }
+        // Pin More to the right edge where Back (x) appears on inline pages.
+        normal.append(&main_actions);
         normal.append(&more);
 
         // Inline color page: 8 swatches + '+' toggle for the other 8 + back.
@@ -499,8 +511,22 @@ impl NoteControls {
         let copy = ui_assets::icon("copy", "Copy text");
         let archive =
             (surface == Surface::Preview).then(|| ui_assets::icon("archive", "Archive note"));
-        let restore =
-            (surface == Surface::Preview).then(|| ui_assets::icon("restore", "Restore note"));
+        let restore = (surface == Surface::Preview).then(|| {
+            let button = gtk::Button::new();
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, s(5));
+            content.set_halign(gtk::Align::Center);
+            content.set_valign(gtk::Align::Center);
+            content.append(&ui_assets::sized_image("restore", 14));
+            content.append(&gtk::Label::new(Some("Restore")));
+            button.set_child(Some(&content));
+            button.add_css_class("pill-restore");
+            button.set_valign(gtk::Align::Center);
+            button.set_tooltip_text(Some("Restore note"));
+            button.update_property(&[gtk::accessible::Property::Label("Restore note")]);
+            button
+        });
+        let archived_copy =
+            (surface == Surface::Preview).then(|| ui_assets::icon("copy", "Copy text"));
         let delete = ui_assets::icon("delete", "Delete note");
         delete.add_css_class("delete-action");
         #[cfg(target_os = "windows")]
@@ -540,10 +566,6 @@ impl NoteControls {
             if let Some(button) = &archive {
                 content.append(button);
             }
-            if let Some(button) = &restore {
-                content.append(button);
-                button.set_visible(false);
-            }
             if surface == Surface::Docked {
                 let button = ui_assets::icon("popout", "Pop out");
                 content.append(&button);
@@ -559,33 +581,87 @@ impl NoteControls {
             row
         };
         pages.add_named(&more_page, Some("more"));
+        if surface == Surface::Preview {
+            let archived_page = gtk::Box::new(gtk::Orientation::Horizontal, s(8));
+            archived_page.set_hexpand(true);
+            archived_page.set_halign(gtk::Align::Center);
+            archived_page.set_valign(gtk::Align::Center);
+            if let Some(button) = &restore {
+                archived_page.append(button);
+                button.set_visible(false);
+            }
+            archived_page.append(&pill_divider());
+            if let Some(button) = &archived_copy {
+                archived_page.append(button);
+            }
+            pages.add_named(&archived_page, Some("archived"));
+        }
 
-        // Wire default pill buttons to switch inline pages.
+        // Wire default pill buttons to switch inline pages, ignoring accidental
+        // double-clicks on newly swapped pages (except the right-pinned Back button).
+        let page_opened: Rc<Cell<Option<std::time::Instant>>> = Rc::new(Cell::new(None));
+        {
+            let guard = gtk::GestureClick::new();
+            guard.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak_pages = pages.downgrade();
+            let opened = page_opened.clone();
+            guard.connect_pressed(move |gesture, _, x, y| {
+                let Some(pages) = weak_pages.upgrade() else {
+                    return;
+                };
+                if !is_inline_menu(pages.visible_child_name().as_deref()) {
+                    return;
+                }
+                let Some(since) = opened.get() else {
+                    return;
+                };
+                if since.elapsed() >= std::time::Duration::from_millis(250) {
+                    return;
+                }
+                let on_back = pages
+                    .pick(x, y, gtk::PickFlags::DEFAULT)
+                    .is_some_and(|target| {
+                        std::iter::successors(Some(target), |w| w.parent())
+                            .any(|w| w.has_css_class("pill-back"))
+                    });
+                if !on_back {
+                    gesture.set_state(gtk::EventSequenceState::Claimed);
+                }
+            });
+            pages.add_controller(guard);
+        }
         {
             let weak_pages = pages.downgrade();
             let weak_expand = color_expand.downgrade();
             let secondary = secondary_colors.clone();
+            let opened = page_opened.clone();
             color.connect_clicked(move |_| {
                 if let Some(expand) = weak_expand.upgrade() {
                     expand.set_active(secondary.iter().any(|button| button.is_active()));
                 }
                 if let Some(pages) = weak_pages.upgrade() {
+                    opened.set(Some(std::time::Instant::now()));
                     pages.set_visible_child_name("color");
                 }
             });
         }
         for (button, name) in [(&text, "font"), (&more, "more")] {
             let weak_pages = pages.downgrade();
+            let opened = page_opened.clone();
             button.connect_clicked(move |_| {
                 if let Some(pages) = weak_pages.upgrade() {
+                    opened.set(Some(std::time::Instant::now()));
                     pages.set_visible_child_name(name);
                 }
             });
         }
-        for button in [&copy, &delete]
+        bind_copy_feedback(&copy, Some(&pages));
+        if let Some(button) = &archived_copy {
+            bind_copy_feedback(button, None);
+        }
+        for button in [&delete]
             .into_iter()
             .chain(archive.iter())
-            .chain(restore.iter())
             .chain(bullet.iter())
             .chain(numbered.iter())
             .chain(separate.iter())
@@ -617,6 +693,7 @@ impl NoteControls {
             copy,
             archive,
             restore,
+            archived_copy,
             delete,
             #[cfg(target_os = "windows")]
             capture_exclusion,
@@ -802,10 +879,57 @@ impl NoteControls {
         if let Some(button) = &self.archive {
             button.set_visible(editable);
         }
+        if self.surface == Surface::Preview {
+            if !editable {
+                self.pages.set_visible_child_name("archived");
+            } else if self.pages.visible_child_name().as_deref() == Some("archived") {
+                self.pages.set_visible_child_name("settings");
+            }
+        }
         if let Some(button) = &self.restore {
             button.set_visible(!editable);
+            button.set_sensitive(!editable);
+        }
+        if let Some(button) = &self.archived_copy {
+            button.set_sensitive(!editable);
         }
     }
+}
+
+fn bind_copy_feedback(button: &gtk::Button, pages: Option<&gtk::Stack>) {
+    let timer: Rc<std::cell::RefCell<Option<gtk::glib::SourceId>>> =
+        Rc::new(std::cell::RefCell::new(None));
+    let weak_pages = pages.map(|p| p.downgrade());
+    button.connect_clicked(move |button| {
+        let confirm = gtk::Label::new(Some("✓"));
+        confirm.add_css_class("copy-confirm");
+        button.set_child(Some(&confirm));
+        if let Some(source) = timer.borrow_mut().take() {
+            source.remove();
+        }
+        let weak_button = button.downgrade();
+        let timer_ref = timer.clone();
+        let weak_pages = weak_pages.clone();
+        let source =
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+                timer_ref.borrow_mut().take();
+                if let Some(button) = weak_button.upgrade() {
+                    button.set_child(Some(&ui_assets::image("copy")));
+                    let playful =
+                        std::iter::successors(Some(button.clone().upcast::<gtk::Widget>()), |w| {
+                            w.parent()
+                        })
+                        .any(|w| w.has_css_class("playful"));
+                    ui_assets::refresh_icons(button.upcast_ref(), playful, true);
+                }
+                if let Some(pages) = weak_pages.as_ref().and_then(|p| p.upgrade())
+                    && pages.visible_child_name().as_deref() == Some("more")
+                {
+                    pages.set_visible_child_name("settings");
+                }
+            });
+        timer.replace(Some(source));
+    });
 }
 
 fn sync_checklist_button(button: &gtk::ToggleButton, body: &gtk::TextView) {
