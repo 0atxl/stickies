@@ -10,7 +10,7 @@ use gtk::{glib, prelude::*};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub const WIDTH: i32 = 280;
@@ -44,6 +44,19 @@ pub fn constrain_size(widget: &impl IsA<gtk::Widget>, width: i32, height: i32) -
     )
 }
 
+#[derive(Clone, PartialEq)]
+struct EditorVisualKey {
+    global_theme: Theme,
+    resolved_theme: Theme,
+    resolved_dark: bool,
+    playful_edges: crate::config::PlayfulEdges,
+    shape: crate::config::Shape,
+    paper: crate::config::Paper,
+    font: crate::config::Font,
+    style: crate::config::NoteStyle,
+    color: NoteColor,
+}
+
 pub struct Editor {
     pub root: gtk::Overlay,
     pub title: gtk::Entry,
@@ -59,8 +72,7 @@ pub struct Editor {
     subscription: RefCell<Option<Rc<dyn Fn()>>>,
     config: Rc<RefCell<Config>>,
     resolved: Rc<RefCell<Config>>,
-    font_provider: gtk::CssProvider,
-    font_class: String,
+    font_css: appearance::FontCss,
     text_size: Rc<Cell<crate::config::NoteTextSize>>,
     background: gtk::DrawingArea,
     color: Rc<Cell<NoteColor>>,
@@ -69,6 +81,9 @@ pub struct Editor {
     error_toast: RefCell<Option<adw::Toast>>,
     pub(crate) controls: NoteControls,
     pub(crate) selection: crate::text_editing::SelectionTools,
+    applied_visual: RefCell<Option<EditorVisualKey>>,
+    last_activity: Cell<Option<Instant>>,
+    armed_seconds: Cell<u64>,
     timeout: RefCell<Option<glib::SourceId>>,
     on_timeout: Box<dyn Fn()>,
     stopped: Cell<bool>,
@@ -163,6 +178,7 @@ impl Editor {
         appearance::attach_rule_sync(
             &background,
             &rule_sync,
+            resolved.clone(),
             appearance::RuleSync {
                 body: body.clone(),
                 vadj: scroll.vadjustment(),
@@ -288,15 +304,12 @@ impl Editor {
             crate::text_editing::SelectionTools::new(&body, &controls.pages, move || {
                 weak_session.upgrade()
             });
-        let (font_provider, font_class) = appearance::note_font_provider(
+        let font_css = appearance::note_font_provider(
             &root,
             &title,
             &body,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 3,
         );
-        appearance::apply_note_font(&font_provider, &font_class, &resolved.borrow(), &style);
-        crate::note_session::set_checklist_indent(&body.buffer(), style.text_size);
-        crate::note_text::sync_line_spacing(&body, &resolved.borrow(), style.text_size);
         let editor = Rc::new(Self {
             root,
             title,
@@ -311,8 +324,7 @@ impl Editor {
             subscription: RefCell::new(None),
             config,
             resolved,
-            font_provider,
-            font_class,
+            font_css,
             text_size,
             background,
             color,
@@ -322,6 +334,9 @@ impl Editor {
             docked,
             selection,
             controls,
+            applied_visual: RefCell::new(None),
+            last_activity: Cell::new(None),
+            armed_seconds: Cell::new(0),
             timeout: RefCell::new(None),
             on_timeout: Box::new(on_timeout),
             stopped: Cell::new(false),
@@ -580,57 +595,83 @@ impl Editor {
     }
     pub fn refresh_appearance(self: &Rc<Self>) {
         let style = self.session.style();
-        self.syncing_style.set(true);
-        self.controls
-            .sync(&style, self.session.color(), self.config.borrow().theme);
-        self.syncing_style.set(false);
         self.controls.sync_checklist(&self.body);
-        self.resolved.replace(style.resolve(&self.config.borrow()));
-        self.text_size.set(style.text_size);
-        let resolved_cfg = self.resolved.borrow().clone();
-        appearance::apply_note_font(&self.font_provider, &self.font_class, &resolved_cfg, &style);
-        crate::note_session::set_checklist_indent(&self.body.buffer(), style.text_size);
-        crate::note_session::refresh_list_indents(&self.body);
-        crate::note_text::sync_line_spacing(&self.body, &resolved_cfg, style.text_size);
-        {
-            let weak_body = self.body.downgrade();
-            let weak_bg = self.background.downgrade();
-            let size = style.text_size;
-            let cfg = resolved_cfg.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(body) = weak_body.upgrade() {
-                    crate::note_text::sync_line_spacing(&body, &cfg, size);
-                    crate::note_session::refresh_list_indents(&body);
-                }
-                if let Some(bg) = weak_bg.upgrade() {
-                    bg.queue_draw();
-                }
+        let global = self.config.borrow().clone();
+        let resolved_cfg = style.resolve(&global);
+        let note_color = self.session.color();
+        let key = EditorVisualKey {
+            global_theme: global.theme,
+            resolved_theme: resolved_cfg.theme,
+            resolved_dark: appearance::dark(&resolved_cfg),
+            playful_edges: resolved_cfg.playful_edges,
+            shape: resolved_cfg.shape,
+            paper: resolved_cfg.paper,
+            font: resolved_cfg.font,
+            style: style.clone(),
+            color: note_color,
+        };
+        let needs_visual = self.applied_visual.borrow().as_ref() != Some(&key);
+        if needs_visual {
+            let needs_layout = self.applied_visual.borrow().as_ref().is_none_or(|prev| {
+                prev.resolved_theme != key.resolved_theme
+                    || prev.paper != key.paper
+                    || prev.font != key.font
+                    || prev.style.text_size != key.style.text_size
+                    || prev.style.legacy_text_weight != key.style.legacy_text_weight
             });
-        }
-        crate::note_session::style_checklists(&self.body.buffer(), &self.resolved.borrow());
-        self.color.set(self.session.color());
-        self.background.queue_draw();
-        let config = self.resolved.borrow().clone();
-        for (class, enabled) in [
-            ("minimal", config.theme == Theme::Minimal),
-            (
-                "minimal-dark",
-                config.theme == Theme::Minimal && appearance::dark(&config),
-            ),
-            ("playful", config.theme == Theme::Playful),
-            (
-                "playful-wavy",
-                config.theme == Theme::Playful && !config.clean_playful(),
-            ),
-            ("notebook", config.theme == Theme::Notebook),
-        ] {
-            if enabled {
-                self.root.add_css_class(class);
-            } else {
-                self.root.remove_css_class(class);
+            self.applied_visual.replace(Some(key));
+            self.syncing_style.set(true);
+            self.controls.sync(&style, note_color, global.theme);
+            self.syncing_style.set(false);
+            self.resolved.replace(resolved_cfg.clone());
+            self.text_size.set(style.text_size);
+            self.font_css.apply(&resolved_cfg, &style);
+            if needs_layout {
+                crate::note_session::set_checklist_indent(&self.body.buffer(), style.text_size);
+                crate::note_session::refresh_list_indents(&self.body);
+                crate::note_text::sync_line_spacing(&self.body, &resolved_cfg, style.text_size);
+                let weak_body = self.body.downgrade();
+                let weak_bg = self.background.downgrade();
+                let size = style.text_size;
+                let cfg = resolved_cfg.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(body) = weak_body.upgrade() {
+                        crate::note_text::sync_line_spacing(&body, &cfg, size);
+                        crate::note_session::refresh_list_indents(&body);
+                    }
+                    if let Some(bg) = weak_bg.upgrade() {
+                        bg.queue_draw();
+                    }
+                });
             }
+            crate::note_session::style_checklists(&self.body.buffer(), &resolved_cfg);
+            self.color.set(note_color);
+            self.background.queue_draw();
+            for (class, enabled) in [
+                ("minimal", resolved_cfg.theme == Theme::Minimal),
+                (
+                    "minimal-dark",
+                    resolved_cfg.theme == Theme::Minimal && appearance::dark(&resolved_cfg),
+                ),
+                ("playful", resolved_cfg.theme == Theme::Playful),
+                (
+                    "playful-wavy",
+                    resolved_cfg.theme == Theme::Playful && !resolved_cfg.clean_playful(),
+                ),
+                ("notebook", resolved_cfg.theme == Theme::Notebook),
+            ] {
+                if enabled {
+                    self.root.add_css_class(class);
+                } else {
+                    self.root.remove_css_class(class);
+                }
+            }
+            ui_assets::refresh_icons(
+                self.root.upcast_ref(),
+                resolved_cfg.theme == Theme::Playful,
+                true,
+            );
         }
-        ui_assets::refresh_icons(self.root.upcast_ref(), config.theme == Theme::Playful, true);
         let error = self.session.error();
         if *self.last_error.borrow() != error {
             self.last_error.replace(error.clone());
@@ -648,23 +689,48 @@ impl Editor {
         self.toast.add_toast(adw::Toast::new(text));
     }
     pub fn activity(self: &Rc<Self>) {
+        let seconds = self.config.borrow().inactivity_seconds;
+        if !self.docked || seconds == 0 || self.keep.is_active() || self.stopped.get() {
+            if let Some(source) = self.timeout.borrow_mut().take() {
+                source.remove();
+            }
+            self.armed_seconds.set(0);
+            return;
+        }
+        self.last_activity.set(Some(Instant::now()));
+        if self.timeout.borrow().is_some() && self.armed_seconds.get() == seconds {
+            return;
+        }
         if let Some(source) = self.timeout.borrow_mut().take() {
             source.remove();
         }
-        let seconds = self.config.borrow().inactivity_seconds;
-        if !self.docked || seconds == 0 || self.keep.is_active() || self.stopped.get() {
-            return;
-        }
+        self.arm_inactivity(seconds, Duration::from_secs(seconds));
+    }
+    fn arm_inactivity(self: &Rc<Self>, seconds: u64, wait: Duration) {
+        self.armed_seconds.set(seconds);
         let weak = Rc::downgrade(self);
-        self.timeout.replace(Some(glib::timeout_add_local_once(
-            Duration::from_secs(seconds),
-            move || {
-                if let Some(e) = weak.upgrade() {
-                    e.timeout.borrow_mut().take();
-                    (e.on_timeout)();
+        self.timeout
+            .replace(Some(glib::timeout_add_local_once(wait, move || {
+                let Some(e) = weak.upgrade() else {
+                    return;
+                };
+                e.timeout.borrow_mut().take();
+                let current_seconds = e.config.borrow().inactivity_seconds;
+                if !e.docked || current_seconds == 0 || e.keep.is_active() || e.stopped.get() {
+                    e.armed_seconds.set(0);
+                    return;
                 }
-            },
-        )));
+                if let Some(last) = e.last_activity.get() {
+                    let target = Duration::from_secs(current_seconds);
+                    let elapsed = last.elapsed();
+                    if elapsed + Duration::from_millis(50) < target {
+                        e.arm_inactivity(current_seconds, target - elapsed);
+                        return;
+                    }
+                }
+                e.armed_seconds.set(0);
+                (e.on_timeout)();
+            })));
     }
     fn toggle_line(&self, prefix: &str) {
         self.session.edit_action(|| toggle_line(&self.body, prefix));
@@ -947,10 +1013,16 @@ mod tests {
                 .unwrap();
             for signal in ["enter", "motion"] {
                 let previous = timer(&docked).unwrap();
+                let before = docked.last_activity.get();
+                std::thread::sleep(Duration::from_millis(2));
                 motion.emit_by_name::<()>(signal, &[&0f64, &0f64]);
                 assert!(
-                    previous.is_destroyed(),
-                    "{signal} must cancel the old timer"
+                    !previous.is_destroyed(),
+                    "{signal} must reuse the armed timer"
+                );
+                assert!(
+                    docked.last_activity.get() > before,
+                    "{signal} must record fresh activity"
                 );
                 assert!(timer(&docked).is_some());
                 assert!(timer(&separate).is_none());

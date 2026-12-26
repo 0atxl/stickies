@@ -59,7 +59,7 @@ fn add_icon(hwnd: HWND, hicon: HICON) -> bool {
 }
 
 fn load_app_icon() -> (HICON, bool) {
-    let bytes = glib::Bytes::from_static(include_bytes!("../data/dev.stickies.Stickies.png"));
+    let bytes = glib::Bytes::from_static(include_bytes!("../data/tray-icon-64.png"));
     let stream = gtk::gio::MemoryInputStream::from_bytes(&bytes);
     if let Ok(pixbuf) = gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(
         &stream,

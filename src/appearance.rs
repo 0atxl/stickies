@@ -37,12 +37,29 @@ pub fn dark(config: &Config) -> bool {
     }
 }
 
+pub struct FontCss {
+    provider: gtk::CssProvider,
+    class: String,
+    last: RefCell<String>,
+}
+
+impl FontCss {
+    pub fn apply(&self, config: &Config, style: &crate::config::NoteStyle) {
+        let css = note_font_css(&self.class, config, style);
+        if *self.last.borrow() == css {
+            return;
+        }
+        self.provider.load_from_data(&css);
+        self.last.replace(css);
+    }
+}
+
 pub fn note_font_provider(
     owner: &impl IsA<gtk::Widget>,
     title: &gtk::Entry,
     body: &gtk::TextView,
     priority: u32,
-) -> (gtk::CssProvider, String) {
+) -> FontCss {
     // Display providers need a per-view class to keep different notes isolated.
     let class = format!("note-font-{}", gtk::glib::uuid_string_random());
     title.add_css_class(&class);
@@ -54,15 +71,14 @@ pub fn note_font_provider(
     owner.connect_destroy(move |_| {
         gtk::style_context_remove_provider_for_display(&display, &cleanup);
     });
-    (provider, class)
+    FontCss {
+        provider,
+        class,
+        last: RefCell::new(String::new()),
+    }
 }
 
-pub fn apply_note_font(
-    provider: &gtk::CssProvider,
-    class: &str,
-    config: &Config,
-    style: &crate::config::NoteStyle,
-) {
+fn note_font_css(class: &str, config: &Config, style: &crate::config::NoteStyle) -> String {
     let font = match config.font {
         Font::Theme if config.theme == Theme::Notebook => "'Kevin Sans', 'Virgil 3 YOFF', cursive",
         Font::Theme if config.theme == Theme::Playful => "Kalam, cursive",
@@ -90,12 +106,12 @@ pub fn apply_note_font(
         crate::config::LegacyTextWeight::Regular => 400,
         crate::config::LegacyTextWeight::Bold => 700,
     };
-    provider.load_from_data(&crate::edge_surface::scale_css(&format!(
+    crate::edge_surface::scale_css(&format!(
         ".{class}.editor-title, .{class}.editor-body, .{class}.editor-body text, .{class}.inline-title, .{class}.inline-body, .{class}.inline-body text {{ font-family: {font}; font-weight: {weight}; }}
          .{class}.editor-title, .{class}.inline-title {{ font-size: {title_size}px; }}
          .{class}.editor-body, .{class}.editor-body text, .{class}.inline-body, .{class}.inline-body text {{ font-size: {body_size}px; }}
          .{class} .inline-check check, .{class} .inline-check check:checked {{ min-width: {check_box}px; min-height: {check_box}px; -gtk-icon-size: {check_icon}px; border-width: {check_border}px; border-radius: {check_radius}px; }}"
-    )));
+    ))
 }
 
 /// Swatch check-mark ink: light on fills darker than 0.22, where both inks contrast equally.
@@ -285,11 +301,14 @@ pub struct RuleSync {
 pub fn attach_rule_sync(
     area: &gtk::DrawingArea,
     slot: &Rc<RefCell<Option<RuleSync>>>,
+    config: Rc<RefCell<Config>>,
     sync: RuleSync,
 ) {
     let weak = area.downgrade();
     sync.vadj.connect_value_changed(move |_| {
-        if let Some(area) = weak.upgrade() {
+        if matches!(config.borrow().paper, Paper::Grid | Paper::Ruled)
+            && let Some(area) = weak.upgrade()
+        {
             area.queue_draw();
         }
     });
@@ -314,6 +333,48 @@ fn compute_rule_layout(
     Some((body_y_sheet, first, pitch))
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct PaperBaseKey {
+    width: i32,
+    height: i32,
+    sx_bits: u64,
+    sy_bits: u64,
+    ui_scale_bits: u64,
+    virtual_size: Option<(i32, i32)>,
+    theme: Theme,
+    dark: bool,
+    playful_edges: crate::config::PlayfulEdges,
+    shape: Shape,
+    paper_is_dots: bool,
+    color: NoteColor,
+    seed: u64,
+    binding: crate::notebook::Binding,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct PaperFullKey {
+    paper: Paper,
+    rule_layout: Option<(i64, i64, i64)>,
+}
+
+struct PaperCache {
+    base_key: PaperBaseKey,
+    base: gtk::cairo::ImageSurface,
+    sheet: Option<gtk::cairo::Path>,
+    full_key: PaperFullKey,
+    full: gtk::cairo::ImageSurface,
+}
+
+fn quantize_rule(layout: Option<(f64, f64, f64)>) -> Option<(i64, i64, i64)> {
+    layout.map(|(body_y, first_y, pitch)| {
+        (
+            (body_y * 2.).round() as i64,
+            (first_y * 2.).round() as i64,
+            (pitch * 2.).round() as i64,
+        )
+    })
+}
+
 /// Draw only the paper decoration; text and controls remain native GTK widgets.
 pub fn paper_preview(
     config: Rc<RefCell<Config>>,
@@ -322,24 +383,24 @@ pub fn paper_preview(
 ) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     let rule_sync: Rc<RefCell<Option<RuleSync>>> = Rc::new(RefCell::new(None));
+    let cache: Rc<RefCell<Option<PaperCache>>> = Rc::new(RefCell::new(None));
     area.set_draw_func(move |area, cr, width, height| {
         let config = config.borrow();
         let scale = crate::edge_surface::ui_scale();
-        let virtual_w = 140. * scale;
-        let virtual_h = 160. * scale;
-        let _ = cr.save();
-        cr.scale(f64::from(width) / virtual_w, f64::from(height) / virtual_h);
-        draw_paper(
+        let virtual_w = (140. * scale).round() as i32;
+        let virtual_h = (160. * scale).round() as i32;
+        draw_paper_cached(
             area,
             cr,
-            (virtual_w.round() as i32, virtual_h.round() as i32),
+            (width, height),
+            Some((virtual_w, virtual_h)),
             &config,
             color.get(),
             seed.get(),
             crate::notebook::Binding::Spiral,
             &rule_sync,
+            &cache,
         );
-        let _ = cr.restore();
     });
     area
 }
@@ -352,34 +413,53 @@ pub fn paper_background_synced(
     rule_sync: Rc<RefCell<Option<RuleSync>>>,
 ) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
+    let cache: Rc<RefCell<Option<PaperCache>>> = Rc::new(RefCell::new(None));
     area.set_draw_func(move |area, cr, width, height| {
         let config = config.borrow();
-        draw_paper(
+        draw_paper_cached(
             area,
             cr,
             (width, height),
+            None,
             &config,
             color.get(),
             seed.get(),
             binding(&config),
             &rule_sync,
+            &cache,
         );
     });
     area
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_paper(
+fn draw_paper_cached(
     area: &gtk::DrawingArea,
     cr: &gtk::cairo::Context,
     (width, height): (i32, i32),
+    virtual_size: Option<(i32, i32)>,
     config: &Config,
     color: NoteColor,
     seed: u64,
     binding: crate::notebook::Binding,
     rule_sync: &Rc<RefCell<Option<RuleSync>>>,
+    cache_slot: &Rc<RefCell<Option<PaperCache>>>,
 ) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
     let scale = crate::edge_surface::ui_scale();
+    let (raw_sx, raw_sy) = cr.target().device_scale();
+    let sx = if raw_sx.is_finite() && raw_sx > 0. {
+        raw_sx
+    } else {
+        1.
+    };
+    let sy = if raw_sy.is_finite() && raw_sy > 0. {
+        raw_sy
+    } else {
+        1.
+    };
     let rule_layout = if matches!(config.paper, Paper::Grid | Paper::Ruled) {
         rule_sync
             .borrow()
@@ -388,21 +468,118 @@ fn draw_paper(
     } else {
         None
     };
-    if config.theme == Theme::Notebook {
-        crate::notebook::paper(
-            cr,
-            (width, height),
-            config,
-            color,
-            seed,
-            binding,
-            rule_layout,
-        );
+    let base_key = PaperBaseKey {
+        width,
+        height,
+        sx_bits: sx.to_bits(),
+        sy_bits: sy.to_bits(),
+        ui_scale_bits: scale.to_bits(),
+        virtual_size,
+        theme: config.theme,
+        dark: dark(config),
+        playful_edges: config.playful_edges,
+        shape: config.shape,
+        paper_is_dots: config.paper == Paper::Dots && config.theme != Theme::Notebook,
+        color,
+        seed,
+        binding,
+    };
+    let full_key = PaperFullKey {
+        paper: config.paper,
+        rule_layout: quantize_rule(rule_layout),
+    };
+    let (draw_w, draw_h) = virtual_size.unwrap_or((width, height));
+    let (preview_sx, preview_sy) = virtual_size.map_or((1., 1.), |(vw, vh)| {
+        (
+            f64::from(width) / f64::from(vw),
+            f64::from(height) / f64::from(vh),
+        )
+    });
+    let mut cache_ref = cache_slot.borrow_mut();
+    let base_valid = cache_ref
+        .as_ref()
+        .is_some_and(|cache| cache.base_key == base_key);
+    let full_valid = base_valid
+        && cache_ref
+            .as_ref()
+            .is_some_and(|cache| cache.full_key == full_key);
+    if full_valid && let Some(cache) = cache_ref.as_ref() {
+        let _ = cr.set_source_surface(&cache.full, 0., 0.);
+        let _ = cr.paint();
         return;
     }
+    let pw = (f64::from(width) * sx).ceil().max(1.) as i32;
+    let ph = (f64::from(height) * sy).ceil().max(1.) as i32;
+    if !base_valid {
+        let (Ok(base), Ok(full)) = (
+            gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, pw, ph),
+            gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, pw, ph),
+        ) else {
+            return;
+        };
+        base.set_device_scale(sx, sy);
+        full.set_device_scale(sx, sy);
+        let sheet = if let Ok(bc) = gtk::cairo::Context::new(&base) {
+            bc.scale(preview_sx, preview_sy);
+            draw_paper_base(&bc, (draw_w, draw_h), config, color, seed, binding, scale)
+        } else {
+            None
+        };
+        *cache_ref = Some(PaperCache {
+            base_key,
+            base,
+            sheet,
+            full_key,
+            full,
+        });
+    }
+    let Some(cache) = cache_ref.as_mut() else {
+        return;
+    };
+    if let Ok(fc) = gtk::cairo::Context::new(&cache.full) {
+        fc.set_operator(gtk::cairo::Operator::Source);
+        let _ = fc.set_source_surface(&cache.base, 0., 0.);
+        let _ = fc.paint();
+        fc.set_operator(gtk::cairo::Operator::Over);
+        fc.scale(preview_sx, preview_sy);
+        if let Some(sheet) = cache.sheet.as_ref() {
+            draw_paper_overlay(
+                &fc,
+                (draw_w, draw_h),
+                config,
+                color,
+                binding,
+                scale,
+                sheet,
+                rule_layout,
+            );
+        }
+    }
+    cache.full_key = full_key;
+    let _ = cr.set_source_surface(&cache.full, 0., 0.);
+    let _ = cr.paint();
+}
+
+fn draw_paper_base(
+    cr: &gtk::cairo::Context,
+    (width, height): (i32, i32),
+    config: &Config,
+    color: NoteColor,
+    seed: u64,
+    binding: crate::notebook::Binding,
+    scale: f64,
+) -> Option<gtk::cairo::Path> {
+    if config.theme == Theme::Notebook {
+        let w = (f64::from(width) / scale - 16.).max(1.);
+        let h = (f64::from(height) / scale - 16.).max(1.);
+        let _ = cr.save();
+        cr.scale(scale, scale);
+        cr.translate(8., 8.);
+        let sheet = crate::notebook::draw_base(cr, w, h, seed, binding);
+        let _ = cr.restore();
+        return sheet;
+    }
     let wavy = config.theme == Theme::Playful && !config.clean_playful();
-    // As in Notebook, convert the allocation back to design units once.
-    // GTK already accounts for the display's own scale.
     let width = f64::from(width) / scale;
     let height = f64::from(height) / scale;
     let inset = if wavy { 20. } else { 16. };
@@ -412,7 +589,6 @@ fn draw_paper(
     cr.scale(scale, scale);
     cr.translate(8., 8.);
     if config.clean_playful() {
-        // A spread shadow stays inside the existing transparent drawing margin.
         for spread in (1..=6).rev() {
             let spread = f64::from(spread);
             let _ = cr.save();
@@ -447,6 +623,7 @@ fn draw_paper(
         }
     }
     note_outline(cr, w, h, config, seed);
+    let sheet = cr.copy_path().ok();
     let (r, g, b, a) = match config.theme {
         Theme::Minimal if dark(config) => (39. / 255., 44. / 255., 50. / 255., 1.),
         Theme::Minimal => (1., 1., 1., 1.),
@@ -494,62 +671,103 @@ fn draw_paper(
         cr.set_line_width(0.7);
     }
     let _ = cr.stroke_preserve();
+    if config.paper == Paper::Dots {
+        let _ = cr.save();
+        cr.clip();
+        if config.theme == Theme::Minimal && dark(config) {
+            cr.set_source_rgba(0.82, 0.87, 0.92, 0.14);
+        } else {
+            cr.set_source_rgba(0.25, 0.27, 0.32, 0.14);
+        }
+        let (dw, dh) = (width.ceil() as i32, height.ceil() as i32);
+        cr.new_path();
+        for x in (16..dw).step_by(20) {
+            for y in (60..dh).step_by(20) {
+                cr.new_sub_path();
+                cr.arc(f64::from(x), f64::from(y), 1., 0., std::f64::consts::TAU);
+            }
+        }
+        let _ = cr.fill();
+        let _ = cr.restore();
+    }
+    let _ = cr.restore();
+    sheet
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_paper_overlay(
+    cr: &gtk::cairo::Context,
+    (width, height): (i32, i32),
+    config: &Config,
+    color: NoteColor,
+    binding: crate::notebook::Binding,
+    scale: f64,
+    sheet: &gtk::cairo::Path,
+    rule_layout: Option<(f64, f64, f64)>,
+) {
+    if config.theme == Theme::Notebook {
+        let w = (f64::from(width) / scale - 16.).max(1.);
+        let h = (f64::from(height) / scale - 16.).max(1.);
+        let _ = cr.save();
+        cr.scale(scale, scale);
+        cr.translate(8., 8.);
+        crate::notebook::draw_overlay(cr, w, h, config, color, binding, sheet, rule_layout);
+        let _ = cr.restore();
+        return;
+    }
+    let wavy = config.theme == Theme::Playful && !config.clean_playful();
+    let width = f64::from(width) / scale;
+    let height = f64::from(height) / scale;
+    let inset = if wavy { 20. } else { 16. };
+    let w = (width - inset).max(1.);
+    let h = (height - inset).max(1.);
+    let _ = cr.save();
+    cr.scale(scale, scale);
+    cr.translate(8., 8.);
+    cr.new_path();
+    cr.append_path(sheet);
     cr.clip();
-    {
+    if matches!(config.paper, Paper::Grid | Paper::Ruled) {
         if config.theme == Theme::Minimal && dark(config) {
             cr.set_source_rgba(0.82, 0.87, 0.92, 0.14);
         } else {
             cr.set_source_rgba(0.25, 0.27, 0.32, 0.14);
         }
         cr.set_line_width(0.7);
-        // Let the clip path trim the pattern at torn and wavy edges.
-        let (width, height) = (width.ceil() as i32, height.ceil() as i32);
-        match config.paper {
-            Paper::Plain => {}
-            Paper::Dots => {
-                for x in (16..width).step_by(20) {
-                    for y in (60..height).step_by(20) {
-                        cr.arc(f64::from(x), f64::from(y), 1., 0., std::f64::consts::TAU);
-                        let _ = cr.fill();
-                    }
+        let (dw, dh) = (width.ceil() as i32, height.ceil() as i32);
+        if let Some((body_y, first_y, pitch)) = rule_layout {
+            let mut y = first_y;
+            while y < h {
+                let sy = y.floor() + 0.5;
+                cr.move_to(0., sy);
+                cr.line_to(w, sy);
+                y += pitch;
+            }
+            if config.paper == Paper::Grid {
+                let top = body_y.max(48.);
+                let mut x = 16.0_f64;
+                while x < w {
+                    let sx = x.floor() + 0.5;
+                    cr.move_to(sx, top);
+                    cr.line_to(sx, h);
+                    x += pitch;
                 }
             }
-            Paper::Grid | Paper::Ruled => {
-                if let Some((body_y, first_y, pitch)) = rule_layout {
-                    let mut y = first_y;
-                    while y < h {
-                        let sy = y.floor() + 0.5;
-                        cr.move_to(0., sy);
-                        cr.line_to(w, sy);
-                        y += pitch;
-                    }
-                    if config.paper == Paper::Grid {
-                        let top = body_y.max(48.);
-                        let mut x = 16.0_f64;
-                        while x < w {
-                            let sx = x.floor() + 0.5;
-                            cr.move_to(sx, top);
-                            cr.line_to(sx, h);
-                            x += pitch;
-                        }
-                    }
-                } else {
-                    for y in (60..height).step_by(24) {
-                        let sy = f64::from(y) + 0.5;
-                        cr.move_to(0., sy);
-                        cr.line_to(w, sy);
-                    }
-                    if config.paper == Paper::Grid {
-                        for x in (16..width).step_by(24) {
-                            let sx = f64::from(x) + 0.5;
-                            cr.move_to(sx, 48.);
-                            cr.line_to(sx, h);
-                        }
-                    }
+        } else {
+            for y in (60..dh).step_by(24) {
+                let sy = f64::from(y) + 0.5;
+                cr.move_to(0., sy);
+                cr.line_to(w, sy);
+            }
+            if config.paper == Paper::Grid {
+                for x in (16..dw).step_by(24) {
+                    let sx = f64::from(x) + 0.5;
+                    cr.move_to(sx, 48.);
+                    cr.line_to(sx, h);
                 }
-                let _ = cr.stroke();
             }
         }
+        let _ = cr.stroke();
     }
     if config.theme != Theme::Playful {
         let (r, g, b) = color.accent();

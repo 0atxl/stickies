@@ -44,6 +44,22 @@ pub struct Callbacks {
     pub settings: Rc<dyn Fn(Config) -> Result<(), String>>,
     pub reposition: Rc<dyn Fn() -> Result<(), String>>,
 }
+#[derive(Clone, PartialEq)]
+struct ManagerVisualKey {
+    selected: Option<NoteId>,
+    defaults_theme: Theme,
+    defaults_dark: bool,
+    resolved_theme: Theme,
+    resolved_dark: bool,
+    playful_edges: crate::config::PlayfulEdges,
+    shape: crate::config::Shape,
+    paper: crate::config::Paper,
+    font: crate::config::Font,
+    style: crate::config::NoteStyle,
+    color: NoteColor,
+    editable: bool,
+}
+
 struct ManagerUi {
     window: adw::ApplicationWindow,
     settings_panel: crate::settings::Panel,
@@ -90,8 +106,9 @@ struct ManagerUi {
     seed: Rc<Cell<u64>>,
     background: gtk::DrawingArea,
     text_size: Rc<Cell<crate::config::NoteTextSize>>,
-    font: gtk::CssProvider,
-    font_class: String,
+    font_css: appearance::FontCss,
+    applied_visual: RefCell<Option<ManagerVisualKey>>,
+    last_dates_state: Cell<Option<(Option<NoteId>, bool)>>,
 }
 #[derive(Clone)]
 pub struct ManagerWindow(Rc<ManagerUi>);
@@ -388,26 +405,7 @@ impl ManagerUi {
     }
     fn sync_editor(self: &Rc<Self>) {
         let defaults = self.config.borrow().clone();
-        if defaults.theme == Theme::Minimal {
-            self.window.add_css_class("minimal");
-        } else {
-            self.window.remove_css_class("minimal");
-        }
-        if defaults.theme == Theme::Minimal && appearance::dark(&defaults) {
-            self.window.add_css_class("minimal-dark");
-        } else {
-            self.window.remove_css_class("minimal-dark");
-        }
-        if defaults.theme == Theme::Playful {
-            self.window.add_css_class("playful");
-        } else {
-            self.window.remove_css_class("playful");
-        }
-        if defaults.theme == Theme::Notebook {
-            self.window.add_css_class("notebook");
-        } else {
-            self.window.remove_css_class("notebook");
-        }
+        let defaults_dark = appearance::dark(&defaults);
         let session = self.session.borrow().clone();
         let style = session.as_ref().map(|s| s.style()).unwrap_or_else(|| {
             self.selected
@@ -415,7 +413,33 @@ impl ManagerUi {
                 .and_then(|id| self.storage.load_note_style(id).ok())
                 .unwrap_or_default()
         });
-        self.resolved.replace(style.resolve(&defaults));
+        let resolved_cfg = style.resolve(&defaults);
+        self.resolved.replace(resolved_cfg.clone());
+        let mut queried_dates: Option<Result<(i64, i64), crate::storage::StorageError>> = None;
+        let selected_id = self.selected.get();
+        let is_dirty = session.as_ref().is_some_and(|s| s.is_dirty());
+        let dates_key = (selected_id, is_dirty);
+        let should_query_dates = selected_id.is_some()
+            && (self.last_dates_state.get() != Some(dates_key) && !is_dirty
+                || self
+                    .last_dates_state
+                    .get()
+                    .is_none_or(|(prev_id, _)| prev_id != selected_id)
+                || self.dates.text().is_empty());
+        let mut get_dates = || {
+            if let Some(id) = selected_id
+                && should_query_dates
+            {
+                if queried_dates.is_none() {
+                    queried_dates = Some(self.storage.note_dates(id));
+                }
+                queried_dates
+                    .as_ref()
+                    .and_then(|r| r.as_ref().ok().copied())
+            } else {
+                None
+            }
+        };
         if let Some(session) = session {
             self.color.set(session.color());
             self.pin.set_active(session.pinned());
@@ -491,14 +515,10 @@ impl ManagerUi {
                         pin.set_visible(session.pinned());
                     }
                     let title = heading.first_child().and_downcast::<gtk::Label>().unwrap();
-                    if let Some(date) = title.next_sibling().and_downcast::<gtk::Label>() {
-                        date.set_text(&format_note_date(
-                            self.storage
-                                .note_dates(session.id())
-                                .ok()
-                                .map(|(_, updated)| updated),
-                            false,
-                        ));
+                    if let Some(date) = title.next_sibling().and_downcast::<gtk::Label>()
+                        && let Some((_, updated)) = get_dates()
+                    {
+                        date.set_text(&format_note_date(Some(updated), false));
                     }
                     let live_title = session.title.text();
                     title.set_text(if live_title.is_empty() {
@@ -536,60 +556,109 @@ impl ManagerUi {
         self.pin.set_tooltip_text(Some(pin_label));
         self.pin
             .update_property(&[gtk::accessible::Property::Label(pin_label)]);
-        self.syncing_style.set(true);
-        self.controls.sync(&style, self.color.get(), defaults.theme);
-        self.controls.set_editable(self.body.is_editable());
         self.controls.sync_checklist(&self.body);
-        self.syncing_style.set(false);
-        let resolved_cfg = self.resolved.borrow().clone();
-        self.text_size.set(style.text_size);
-        appearance::apply_note_font(&self.font, &self.font_class, &resolved_cfg, &style);
-        crate::note_session::set_checklist_indent(&self.body.buffer(), style.text_size);
-        crate::note_session::refresh_list_indents(&self.body);
-        crate::note_text::sync_line_spacing(&self.body, &resolved_cfg, style.text_size);
-        {
-            let weak_body = self.body.downgrade();
-            let weak_bg = self.background.downgrade();
-            let size = style.text_size;
-            let cfg = resolved_cfg.clone();
-            gtk::glib::idle_add_local_once(move || {
-                if let Some(body) = weak_body.upgrade() {
-                    crate::note_text::sync_line_spacing(&body, &cfg, size);
-                    crate::note_session::refresh_list_indents(&body);
-                }
-                if let Some(bg) = weak_bg.upgrade() {
-                    bg.queue_draw();
-                }
+        let editable = self.body.is_editable();
+        let visual_key = ManagerVisualKey {
+            selected: selected_id,
+            defaults_theme: defaults.theme,
+            defaults_dark,
+            resolved_theme: resolved_cfg.theme,
+            resolved_dark: appearance::dark(&resolved_cfg),
+            playful_edges: resolved_cfg.playful_edges,
+            shape: resolved_cfg.shape,
+            paper: resolved_cfg.paper,
+            font: resolved_cfg.font,
+            style: style.clone(),
+            color: self.color.get(),
+            editable,
+        };
+        let needs_visual = self.applied_visual.borrow().as_ref() != Some(&visual_key);
+        if needs_visual {
+            let needs_layout = self.applied_visual.borrow().as_ref().is_none_or(|prev| {
+                prev.selected != visual_key.selected
+                    || prev.resolved_theme != visual_key.resolved_theme
+                    || prev.paper != visual_key.paper
+                    || prev.font != visual_key.font
+                    || prev.style.text_size != visual_key.style.text_size
+                    || prev.style.legacy_text_weight != visual_key.style.legacy_text_weight
             });
-        }
-        crate::note_session::style_checklists(&self.body.buffer(), &self.resolved.borrow());
-        self.seed
-            .set(self.selected.get().map_or(0, |id| id.value()));
-        self.background.queue_draw();
-        ui_assets::refresh_icons(
-            self.window.upcast_ref(),
-            defaults.theme == Theme::Playful,
-            true,
-        );
-        if let Some(id) = self.selected.get()
-            && let Ok((created, updated)) = self.storage.note_dates(id)
-        {
-            if created < 0 {
-                self.dates.set_text("Draft");
-                self.dates.set_tooltip_text(None);
+            self.applied_visual.replace(Some(visual_key));
+            if defaults.theme == Theme::Minimal {
+                self.window.add_css_class("minimal");
             } else {
-                self.dates.set_text(&format!(
-                    "Updated {}",
-                    format_note_date(Some(updated), true)
-                ));
-                self.dates.set_tooltip_text(Some(&format!(
-                    "Created {}",
-                    format_note_date(Some(created), true)
-                )));
+                self.window.remove_css_class("minimal");
+            }
+            if defaults.theme == Theme::Minimal && defaults_dark {
+                self.window.add_css_class("minimal-dark");
+            } else {
+                self.window.remove_css_class("minimal-dark");
+            }
+            if defaults.theme == Theme::Playful {
+                self.window.add_css_class("playful");
+            } else {
+                self.window.remove_css_class("playful");
+            }
+            if defaults.theme == Theme::Notebook {
+                self.window.add_css_class("notebook");
+            } else {
+                self.window.remove_css_class("notebook");
+            }
+            self.syncing_style.set(true);
+            self.controls.sync(&style, self.color.get(), defaults.theme);
+            self.controls.set_editable(editable);
+            self.syncing_style.set(false);
+            self.text_size.set(style.text_size);
+            self.font_css.apply(&resolved_cfg, &style);
+            if needs_layout {
+                crate::note_session::set_checklist_indent(&self.body.buffer(), style.text_size);
+                crate::note_session::refresh_list_indents(&self.body);
+                crate::note_text::sync_line_spacing(&self.body, &resolved_cfg, style.text_size);
+                let weak_body = self.body.downgrade();
+                let weak_bg = self.background.downgrade();
+                let size = style.text_size;
+                let cfg = resolved_cfg.clone();
+                gtk::glib::idle_add_local_once(move || {
+                    if let Some(body) = weak_body.upgrade() {
+                        crate::note_text::sync_line_spacing(&body, &cfg, size);
+                        crate::note_session::refresh_list_indents(&body);
+                    }
+                    if let Some(bg) = weak_bg.upgrade() {
+                        bg.queue_draw();
+                    }
+                });
+            }
+            crate::note_session::style_checklists(&self.body.buffer(), &resolved_cfg);
+            self.seed.set(selected_id.map_or(0, |id| id.value()));
+            self.background.queue_draw();
+            ui_assets::refresh_icons(
+                self.window.upcast_ref(),
+                defaults.theme == Theme::Playful,
+                true,
+            );
+        }
+        if selected_id.is_some() {
+            if should_query_dates {
+                if let Some((created, updated)) = get_dates() {
+                    if created < 0 {
+                        self.dates.set_text("Draft");
+                        self.dates.set_tooltip_text(None);
+                    } else {
+                        self.dates.set_text(&format!(
+                            "Updated {}",
+                            format_note_date(Some(updated), true)
+                        ));
+                        self.dates.set_tooltip_text(Some(&format!(
+                            "Created {}",
+                            format_note_date(Some(created), true)
+                        )));
+                    }
+                }
+                self.last_dates_state.set(Some(dates_key));
             }
         } else {
             self.dates.set_text("");
             self.dates.set_tooltip_text(None);
+            self.last_dates_state.set(Some(dates_key));
         }
     }
     fn create(self: &Rc<Self>) {
@@ -882,6 +951,7 @@ pub fn build_window(
     appearance::attach_rule_sync(
         &background,
         &rule_sync,
+        resolved.clone(),
         appearance::RuleSync {
             body: body.clone(),
             vadj: body_scroll.vadjustment(),
@@ -993,6 +1063,7 @@ pub fn build_window(
     drawer.set_max_sidebar_width(f64::from(s(260)));
     drawer.set_sidebar_width_unit(adw::LengthUnit::Px);
     drawer.set_pin_sidebar(true);
+    drawer.set_collapsed(true);
     let workspace = gtk::Box::new(gtk::Orientation::Vertical, 0);
     workspace.append(&content);
     drawer.set_content(Some(&workspace));
@@ -1026,8 +1097,11 @@ pub fn build_window(
     appearance_drawer.append(&panel.root);
     drawer.set_sidebar(Some(&appearance_drawer));
     drawer.connect_show_sidebar_notify(|drawer| {
-        if drawer.shows_sidebar() && drawer.is_collapsed() {
-            // Allocate the native scrim again after it becomes visible, including without animation.
+        if drawer.shows_sidebar()
+            && drawer.is_collapsed()
+            && !gtk::Settings::default().is_some_and(|s| s.is_gtk_enable_animations())
+        {
+            // Allocate the native scrim again after it becomes visible without animation.
             let weak = drawer.downgrade();
             gtk::glib::idle_add_local_once(move || {
                 if let Some(drawer) = weak.upgrade() {
@@ -1037,14 +1111,10 @@ pub fn build_window(
         }
     });
     root.append(&drawer);
-    let breakpoint =
-        adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 979px").unwrap());
-    breakpoint.add_setter(&drawer, "collapsed", Some(&true.to_value()));
-    window.add_breakpoint(breakpoint);
     let toast = adw::ToastOverlay::new();
     toast.set_child(Some(&root));
     window.set_content(Some(&toast));
-    let (font, font_class) = appearance::note_font_provider(
+    let font_css = appearance::note_font_provider(
         &window,
         &title,
         &body,
@@ -1107,8 +1177,9 @@ pub fn build_window(
         seed,
         background,
         text_size,
-        font,
-        font_class,
+        font_css,
+        applied_visual: RefCell::new(None),
+        last_dates_state: Cell::new(None),
     });
     current_session.replace(Some(Rc::downgrade(&ui)));
     let weak_session = Rc::downgrade(&ui);

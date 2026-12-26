@@ -419,7 +419,6 @@ impl Ui {
         }
         self.place_edge();
         self.update_visibility();
-        self.set_input();
         self.transition_edge(EdgeEvent::FocusWindow);
         editor.body.grab_focus();
     }

@@ -3,12 +3,14 @@
 Active work: Linux and Windows release hardening on `main`. [SPEC.md](SPEC.md) describes current behavior. [implementation.md](implementation.md) tracks remaining roadmap items.
 
 ## Branch state
-- `main`: Linux and Windows Phases 1 to 5 locked plus Pass 1 (P0) and Pass 2 (P1) shared UI polish.
+- `main`: Linux and Windows Phases 1 to 5 locked plus Pass 1 (P0) and Pass 2 (P1) shared UI polish, animation smoothness fixes, paper surface caching, and release bundle-size trims.
 
-## Current pass: Pass 1 (P0) and Pass 2 (P1) UI polish
-- **Shared UI & Pass 1 (P0):** centered filter pills, consistent list separators, fixed-width Sort button, Playful Wavy `26 px` bottom padding, `12 / 14 / 17 px` body typography, scaled `12 / 14 / 16 px` checkboxes, fixed `240 px` All Notes list with `53 px` rows and overlay scroll, right-pinned `More`/`×` + `250 ms` subpage guard, dynamic S/M/L checklist indent (`17 / 20 / 22 px`), Ruled/Grid `20 / 24 / 28 px` scroll-synced line pitch, crisp `14 px` edge icons, Playful Clean `12%` outline, convex `14 px` `Tag` marker, dismissible Delete Undo toast with hover pause, and tracked horizontal tab width.
-- **Pass 2 (P1 + crisp Quick Search circles):** Plain/Dots font wrap spacing (`+3/+2/0 px`), `baseline - 0.58 * x-height` pixel-snapped strikethrough, `"Start writing…"` `45%` placeholder, hanging bullet/numbered list indents, theme text selection colors, full left-gutter `>= 22 px` checkbox hit targets, `900 ms` Copy `✓` feedback, open padlock docked Always open icon (standard + Notebook SVGs), dedicated Archived footer page (`Restore` + `Copy`), stronger muted contrast (`#6f665c` / `#66686b` / `#5f6873`), `#0b6bd6` Minimal Light filter pill, unified Today/Yesterday dates, single-line preview footer, transparent hairline Sort button, `#cfd6de` Minimal Light off switches, uniform `13 px` Settings labels (`Note edges`, `Screen edge`), `140×160` scaled theme previews, `22%` ink rings for lost White/Black colors, keyboard focus rings across all six themes, and antialiased Cairo Quick Search result dots.
+## Current pass: performance, animation smoothness, and Linux/Windows bundle size
+- **Edge strip smoothness:** single shared `FollowSlot`/`FollowDriver` tick callback for tab hover, `TabPaintState` transform/opacity dedupe, single-tick `EaseOutCubic` `Motion::animate` without frame-0 stall, `1×1` `hit_area`, bounded `marker_bg`, duplicate `set_input()` removal, and cached `WinSurfaceState` input regions on Windows.
+- **Paper caching and keystroke fix:** `notebook::TOOTH` cached as repeating Cairo `SurfacePattern`s, per-`DrawingArea` device-scaled `PaperCache` (base + full `ImageSurface`, zero-alloc Ruled/Grid scroll redraws), batched `Paper::Dots`, `FontCss` dedupe, `EditorVisualKey`/`ManagerVisualKey` gating, single dirty-gated `note_dates()` query, and throttled `Editor::activity()` timer reuse.
+- **Docked switch and Settings overlay:** docked crossfade cleanup synced to `GtkStack` `transition-running`, always-overlay `adw::OverlaySplitView` (`collapsed = true`, breakpoint removed), scrim allocate idle gated to animations off, and unchanged preview/preset-label guards in `settings.rs`.
+- **Bundle trims (Linux and Windows):** `[profile.release]` (`lto = true`, `codegen-units = 1`, `opt-level = "s"`, `panic = "abort"`, `strip = "symbols"`), `compressed="true"` on fonts/SVGs/licenses in `assets/stickies.gresource.xml`, dedicated `3.6 KB` `data/tray-icon-64.png` for `tray_windows.rs`, and `scripts/package-windows.ps1` trims (unstripped symbols build override, SVG/PNG pixbuf loaders with regenerated `loaders.cache`, Adwaita `symbolic/` SVGs only, `org.gtk.*` schemas only).
 
 ## Open checks and next steps
 - Confirm GitHub Actions CI plus Arch and Windows packages on `main`.
-- Windows 11 VM check (100% and 150% DPI, Bottom `NorthWest` resize, capture exclusion).
+- Windows 11 VM check (100% and 150% DPI, Bottom `NorthWest` resize, capture exclusion, trimmed loaders/schemas/icons).

@@ -126,7 +126,7 @@ try {
 
     # Build the exact snapshot we distribute, including the untracked Rust modules.
     # Do not copy the repository, agent files, user data, existing ZIPs or build output.
-    $Inputs = @("Cargo.toml", "Cargo.lock", "build.rs", "LICENSE", "README.md", "scripts/package-windows.ps1", "packaging/windows.md", "data/dev.stickies.Stickies.png", "data/dev.stickies.Stickies.desktop")
+    $Inputs = @("Cargo.toml", "Cargo.lock", "build.rs", "LICENSE", "README.md", "scripts/package-windows.ps1", "packaging/windows.md", "data/dev.stickies.Stickies.png", "data/tray-icon-64.png", "data/dev.stickies.Stickies.desktop")
     foreach ($Pattern in @("src/*.rs", "assets/*.css", "assets/*.xml", "assets/fonts/*.ttf", "assets/fonts/*-LICENSE.txt", "assets/icons/*.svg", "assets/icons/edge/*.svg", "assets/icons/playful/*.svg", "assets/notebook/*.png", "assets/notebook/*.svg", "migrations/*.sql")) {
         $Inputs += @(Get-ChildItem -Path (Join-Path $RepoRoot $Pattern) -File | ForEach-Object { $_.FullName.Substring($RepoRoot.Length + 1) })
     }
@@ -159,7 +159,7 @@ try {
     Push-Location $SourceRoot
     try {
         # Frozen also prevents network access. Populate the locked Cargo cache separately.
-        Invoke-Checked $Cargo @("build", "--release", "--frozen", "--target", $Target, "--target-dir", $BuildRoot) | Out-Host
+        Invoke-Checked $Cargo @("build", "--release", "--frozen", "--config", 'profile.release.strip="none"', "--bin", "stickies", "--target", $Target, "--target-dir", $BuildRoot) | Out-Host
         $Metadata = ((Invoke-Checked $Cargo @("metadata", "--frozen", "--format-version", "1", "--filter-platform", $Target)) -join "`n") | ConvertFrom-Json
         $Tree = Invoke-Checked $Cargo @("tree", "--frozen", "--target", $Target, "-e", "normal,build", "--prefix", "none", "--format", "{p}")
     } finally { Pop-Location }
@@ -217,38 +217,43 @@ try {
     foreach ($Helper in @("gdbus.exe", "gspawn-win64-helper.exe", "gspawn-win64-helper-console.exe")) {
         Copy-NativeFile (Join-Path $MsysRoot "bin\$Helper") (Join-Path $BinDir $Helper)
     }
-    # Import libraries are build inputs, not runtime loader modules.
-    foreach ($File in Get-ChildItem -LiteralPath (Join-Path $MsysRoot "lib\gdk-pixbuf-2.0") -File -Recurse) {
-        if ($File.Name.EndsWith(".dll.a")) { continue }
+    # Copy only the SVG and PNG loaders Stickies uses, then generate a clean bundle-relative cache.
+    $SourceLoaderRoot = Join-Path $MsysRoot "lib\gdk-pixbuf-2.0"
+    $LoaderDlls = @(Get-ChildItem -LiteralPath $SourceLoaderRoot -File -Recurse | Where-Object {
+        $_.Name -match '(svg|png).*\.dll$'
+    } | Sort-Object FullName)
+    foreach ($File in $LoaderDlls) {
         $Part = $File.FullName.Substring($MsysRoot.Length + 1)
         Copy-NativeFile $File.FullName (Join-Path $DistRoot $Part)
     }
-    # Cache paths must resolve against the bundle, regardless of the launch CWD.
+    if (-not ($LoaderDlls | Where-Object { $_.Name -match 'svg.*\.dll$' })) { throw "The SVG loader required by Stickies icons is missing." }
     $LoaderRoot = Join-Path $DistRoot "lib\gdk-pixbuf-2.0"
-    $Caches = @(Get-ChildItem -LiteralPath $LoaderRoot -Filter "loaders.cache" -File -Recurse)
-    if ($Caches.Count -eq 0) { throw "GdkPixbuf loaders.cache is missing." }
-    foreach ($Cache in $Caches) {
-        # MSYS2 generates this cache from the loader DLLs; it has no package owner.
-        [void]$GeneratedNativeFiles.Add((Join-Path $MsysRoot $Cache.FullName.Substring($DistRoot.Length + 1)))
-        $Lines = @(Get-Content -LiteralPath $Cache.FullName | ForEach-Object {
+    $QueryLoaders = Join-Path $MsysRoot "bin\gdk-pixbuf-query-loaders.exe"
+    foreach ($LoaderDir in @(Get-ChildItem -LiteralPath $LoaderRoot -Directory -Recurse | Where-Object { $_.Name -eq "loaders" })) {
+        $BundledModules = @(Get-ChildItem -LiteralPath $LoaderDir.FullName -Filter "*.dll" -File | Sort-Object FullName)
+        if ($BundledModules.Count -eq 0) { continue }
+        $CachePath = Join-Path $LoaderDir.Parent.FullName "loaders.cache"
+        $QueryOutput = Invoke-Checked $QueryLoaders @($BundledModules.FullName)
+        $Lines = @($QueryOutput | ForEach-Object {
             if ($_ -match '^"([^"\r\n]+\.dll)"$') {
                 $Name = [IO.Path]::GetFileName($Matches[1].Replace('\\', '\'))
-                $Module = Join-Path $Cache.DirectoryName "loaders\$Name"
+                $Module = Join-Path $LoaderDir.FullName $Name
                 if (-not (Test-Path -LiteralPath $Module -PathType Leaf)) { throw "Loader cache refers to a missing module: $Name" }
                 '"' + $Module.Substring($DistRoot.Length + 1).Replace('\', '\\') + '"'
             } elseif ($_ -match '^# LoaderDir =') {
                 '# LoaderDir = bundle-relative paths'
             } else { $_ }
         })
-        Write-Text $Cache.FullName $Lines
+        Write-Text $CachePath $Lines
     }
-    if (-not (Get-ChildItem -LiteralPath $LoaderRoot -Filter "*svg*.dll" -File -Recurse)) { throw "The SVG loader required by Stickies icons is missing." }
-    # Keep stock GTK icons available without extracting hundreds of small files.
+    # Keep symbolic stock GTK icons available without extracting hundreds of small files.
     # Resource icons use hicolor's standard directories, including symbolic icons.
     $AdwaitaRoot = Join-Path $MsysRoot "share\icons\Adwaita"
     $HicolorIndex = Get-Content -LiteralPath (Join-Path $MsysRoot "share\icons\hicolor\index.theme") -Raw
-    $Icons = @(Get-ChildItem -LiteralPath $AdwaitaRoot -File -Recurse | Where-Object { $_.Extension -in @(".svg", ".png") } | Sort-Object FullName)
-    if ($Icons.Count -eq 0) { throw "Adwaita icons are missing." }
+    $Icons = @(Get-ChildItem -LiteralPath $AdwaitaRoot -File -Recurse | Where-Object {
+        $_.Extension -eq ".svg" -and $_.FullName -match '[\\/]symbolic[\\/]'
+    } | Sort-Object FullName)
+    if ($Icons.Count -eq 0) { throw "Adwaita symbolic icons are missing." }
     $Manifest = [xml]'<gresources><gresource prefix="/dev/stickies/Stickies/native-icons" /></gresources>'
     foreach ($File in $Icons) {
         $Relative = $File.FullName.Substring($AdwaitaRoot.Length + 1).Replace('\', '/')
@@ -275,15 +280,22 @@ try {
     }
     Copy-NativeTree "share\icons\Adwaita\cursors"
     $SchemaRoot = Join-Path $MsysRoot "share\glib-2.0\schemas"
-    $CompiledSchemas = Join-Path $SchemaRoot "gschemas.compiled"
-    Copy-NativeFile $CompiledSchemas (Join-Path $ShareDir "glib-2.0\schemas\gschemas.compiled")
-    [void]$GeneratedNativeFiles.Add($CompiledSchemas)
     $SchemaInputs = @(Get-ChildItem -LiteralPath $SchemaRoot -File | Where-Object {
-        $_.Name.EndsWith(".gschema.xml") -or $_.Name.EndsWith(".gschema.override")
+        $_.Name -match '^org\.gtk\..*\.gschema\.(xml|override)$'
     } | Sort-Object FullName)
     if (-not ($SchemaInputs | Where-Object { $_.Name.EndsWith(".gschema.xml") })) {
-        throw "GSettings schema sources are missing; cannot identify the packages contributing to gschemas.compiled."
+        throw "org.gtk.* GSettings schema sources are missing; cannot build gschemas.compiled."
     }
+    $SchemaStaging = Join-Path $OutputDirectory "schemas-staging"
+    New-Item -ItemType Directory -Path $SchemaStaging -Force | Out-Null
+    foreach ($Schema in $SchemaInputs) {
+        Copy-Item -LiteralPath $Schema.FullName -Destination (Join-Path $SchemaStaging $Schema.Name)
+    }
+    $TargetSchemaDir = Join-Path $ShareDir "glib-2.0\schemas"
+    New-Item -ItemType Directory -Path $TargetSchemaDir -Force | Out-Null
+    Invoke-Checked (Join-Path $MsysRoot "bin\glib-compile-schemas.exe") @(
+        "--targetdir=$TargetSchemaDir", $SchemaStaging
+    ) | Out-Host
 
     # These are Windows OS libraries/contracts, never arbitrary missing DLLs.
     $SystemDlls = @("advapi32.dll", "bcrypt.dll", "bcryptprimitives.dll", "cfgmgr32.dll", "comctl32.dll", "comdlg32.dll", "crypt32.dll", "d3d11.dll", "d3d12.dll", "dcomp.dll", "dnsapi.dll", "dwmapi.dll", "dwrite.dll", "dxgi.dll", "gdi32.dll", "gdiplus.dll", "hid.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll", "msimg32.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "opengl32.dll", "rpcrt4.dll", "setupapi.dll", "shcore.dll", "shell32.dll", "shlwapi.dll", "user32.dll", "userenv.dll", "usp10.dll", "version.dll", "winmm.dll", "winspool.drv", "ws2_32.dll")
@@ -356,7 +368,7 @@ try {
     Write-NoticeBundle $NoticeDir (Join-Path $DistRoot "licenses\THIRD-PARTY-NOTICES.txt")
     Copy-Item -LiteralPath (Join-Path $DistRoot "LICENSE") -Destination $SymbolsRoot
     Copy-Item -LiteralPath (Join-Path $DistRoot "licenses\THIRD-PARTY-NOTICES.txt") -Destination $SymbolsRoot
-    $BuildInfo = @("UTC build time: $([DateTime]::UtcNow.ToString('o'))", "Target: $Target", "Command: cargo build --release --frozen --target $Target --target-dir <output>/build", "MSYS2 prefix: $MsysRoot", "Windows: $([Environment]::OSVersion.VersionString)")
+    $BuildInfo = @("UTC build time: $([DateTime]::UtcNow.ToString('o'))", "Target: $Target", "Command: cargo build --release --frozen --config profile.release.strip=`"none`" --bin stickies --target $Target --target-dir <output>/build", "MSYS2 prefix: $MsysRoot", "Windows: $([Environment]::OSVersion.VersionString)")
     $BuildInfo += Invoke-Checked $Rustc @("--version", "--verbose")
     $BuildInfo += Invoke-Checked $Cargo @("--version")
     $BuildInfo += Invoke-Checked $Compiler @("--version")
@@ -365,8 +377,8 @@ try {
     $BuildInfo += $PackageVersions
     $BuildInfo += "ZIP timestamps: staged entries outside 1980-01-01 through 2107-12-31 23:59:58 use 2000-01-01; file bytes are unchanged."
     $BuildInfo += "Runtime stickies.exe: strip --strip-all; unstripped executable is in the separate symbols ZIP."
-    $BuildInfo += "Stock Adwaita icons: $($Icons.Count) images in share/stickies-icons.gresource; cursors remain external."
-    $BuildInfo += "Generated native resources; package ownership comes from bundled loader DLLs, icon theme files and the schema inputs below:"
+    $BuildInfo += "Stock Adwaita icons: $($Icons.Count) symbolic SVGs in share/stickies-icons.gresource; cursors remain external."
+    $BuildInfo += "Generated native caches (loaders.cache for SVG/PNG loaders and gschemas.compiled for org.gtk.* schemas); package ownership comes from bundled loader DLLs, icon theme files and the schema inputs below:"
     $BuildInfo += @($GeneratedNativeFiles | Sort-Object | ForEach-Object { "/ucrt64/" + $_.Substring($MsysRoot.Length + 1).Replace('\', '/') })
     $BuildInfo += "GSettings compiler inputs, SHA-256 and path relative to the MSYS2 prefix:"
     foreach ($Schema in $SchemaInputs) {

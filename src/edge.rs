@@ -301,6 +301,8 @@ enum StripPhase {
     Collapsing,
 }
 
+type TabPaintState = (f32, f32, f32, f64);
+
 pub(super) struct Strip {
     monitor: RefCell<Option<gtk::gdk::Monitor>>,
     monitor_handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
@@ -329,6 +331,7 @@ pub(super) struct Strip {
     pub(super) reposition_error: gtk::Label,
     pub(super) strip_bounds: Cell<(i32, i32, i32, i32)>,
     pub(super) panel_bounds: Cell<(i32, i32, i32, i32)>,
+    pub(super) hit_area: gtk::DrawingArea,
     pub(super) stack: gtk::Stack,
     pub(super) marker: gtk::Box,
     pub(super) marker_bg: gtk::DrawingArea,
@@ -366,7 +369,10 @@ pub(super) struct Strip {
     deferred_hide: Cell<Option<u64>>,
     refresh_pending: Cell<bool>,
     marker_bounds: Cell<(i32, i32, i32, i32)>,
-    tab_hover: RefCell<Vec<Rc<motion::Motion>>>,
+    marker_bg_origin: Cell<(i32, i32)>,
+    tab_hover: RefCell<Vec<Rc<motion::FollowSlot>>>,
+    tab_hover_driver: motion::FollowDriver,
+    tab_paint_cache: RefCell<Vec<Option<TabPaintState>>>,
     strip_motion: motion::Motion,
     panel_motion: motion::Motion,
     outgoing_panel: RefCell<Option<gtk::Widget>>,
@@ -473,6 +479,9 @@ impl Strip {
         // Keep a transparent render node even when the last panel is hidden.
         // An empty snapshot can leave the previous buffer visible on the compositor.
         let hit_area = gtk::DrawingArea::new();
+        hit_area.set_halign(gtk::Align::Start);
+        hit_area.set_valign(gtk::Align::Start);
+        hit_area.set_size_request(1, 1);
         hit_area.set_draw_func(|_, cr, _, _| {
             cr.set_operator(gtk::cairo::Operator::Clear);
             let _ = cr.paint();
@@ -577,8 +586,8 @@ impl Strip {
         marker.set_can_target(false);
         let marker_bg = gtk::DrawingArea::new();
         marker_bg.set_can_target(false);
-        marker_bg.set_hexpand(true);
-        marker_bg.set_vexpand(true);
+        marker_bg.set_halign(gtk::Align::Start);
+        marker_bg.set_valign(gtk::Align::Start);
         marker_bg.set_visible(false);
         marker
             .bind_property("opacity", &marker_bg, "opacity")
@@ -637,6 +646,7 @@ impl Strip {
             reposition_error,
             strip_bounds: Cell::new((0, 0, 0, 0)),
             panel_bounds: Cell::new((0, 0, 0, 0)),
+            hit_area,
             stack,
             marker,
             marker_bg,
@@ -674,7 +684,10 @@ impl Strip {
             deferred_hide: Cell::new(None),
             refresh_pending: Cell::new(false),
             marker_bounds: Cell::new((0, 0, 0, 0)),
+            marker_bg_origin: Cell::new((0, 0)),
             tab_hover: RefCell::new(Vec::new()),
+            tab_hover_driver: motion::FollowDriver::new(),
+            tab_paint_cache: RefCell::new(Vec::new()),
             strip_motion: motion::Motion::new(0.),
             panel_motion: motion::Motion::new(0.),
             outgoing_panel: RefCell::new(None),
@@ -786,7 +799,9 @@ impl Ui {
     }
     #[cfg(test)]
     pub(super) fn edge_motion_running(&self) -> bool {
-        self.edge.strip_phase.get() != StripPhase::Settled || self.edge.panel_motion.is_running()
+        self.edge.strip_phase.get() != StripPhase::Settled
+            || self.edge.panel_motion.is_running()
+            || self.edge.stack.is_transition_running()
     }
     fn motion_enabled(&self) -> bool {
         !self.config.borrow().reduced_motion
@@ -881,6 +896,15 @@ impl Ui {
         if self.edge.strip_phase.get() != StripPhase::Settled {
             self.animate_strip();
         }
+        if self.note_switching() {
+            if !self.motion_enabled()
+                || !self.edge.stack.is_mapped()
+                || !self.edge.stack.is_transition_running()
+            {
+                self.finish_panel_motion();
+            }
+            return;
+        }
         if matches!(state, EdgeState::Docked(_) | EdgeState::Search)
             || self.edge.outgoing_panel.borrow().is_some()
         {
@@ -917,7 +941,8 @@ impl Ui {
         config: &Config,
         index: usize,
         progress: f64,
-        hovers: &[Rc<motion::Motion>],
+        hovers: &[Rc<motion::FollowSlot>],
+        cache: &mut Option<TabPaintState>,
     ) {
         let (gap, inset) = tab_spacing(config);
         let stacked = config.tab_layout == config::TabLayout::Stacked;
@@ -989,36 +1014,56 @@ impl Ui {
         } else {
             1.
         };
-        let transform = gtk::gsk::Transform::new()
-            .translate(&gtk::graphene::Point::new(x, y))
-            .translate(&gtk::graphene::Point::new(cx, cy))
-            .scale(scale, scale)
-            .translate(&gtk::graphene::Point::new(-cx, -cy));
-        fixed.set_child_transform(tab, Some(&transform));
-        tab.set_opacity(progress);
+        let prev = *cache;
+        let transform_changed = prev.is_none_or(|(px, py, ps, _)| {
+            (x - px).abs() > 1e-4 || (y - py).abs() > 1e-4 || (scale - ps).abs() > 1e-4
+        });
+        let opacity_changed = prev.is_none_or(|(_, _, _, po)| (progress - po).abs() > 1e-4);
+        if transform_changed {
+            let transform = gtk::gsk::Transform::new()
+                .translate(&gtk::graphene::Point::new(x, y))
+                .translate(&gtk::graphene::Point::new(cx, cy))
+                .scale(scale, scale)
+                .translate(&gtk::graphene::Point::new(-cx, -cy));
+            fixed.set_child_transform(tab, Some(&transform));
+        }
+        if opacity_changed {
+            tab.set_opacity(progress);
+        }
+        *cache = Some((x, y, scale, progress));
     }
-    fn animate_tab_hover(self: &Rc<Self>, index: usize, target: f64) {
-        let Some(hover) = self.edge.tab_hover.borrow().get(index).cloned() else {
-            return;
-        };
+    fn animate_tab_hovers(self: &Rc<Self>, targets: &[f64]) {
+        let slots = self.edge.tab_hover.borrow().clone();
         let enabled = self.motion_enabled() && !self.edge.state().is_repositioning();
         let weak = Rc::downgrade(self);
-        hover.follow(&self.edge.strip_window, target, enabled, move |_| {
-            if let Some(ui) = weak.upgrade() {
-                ui.paint_hover_tabs();
-            }
-        });
+        self.edge.tab_hover_driver.set_targets(
+            &self.edge.strip_window,
+            &slots,
+            targets,
+            enabled,
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.paint_hover_tabs();
+                }
+            },
+        );
     }
     fn paint_hover_tabs(&self) {
         let Some(fixed) = self.edge.tabs.first_child().and_downcast::<gtk::Fixed>() else {
             return;
         };
         let hovers = self.edge.tab_hover.borrow();
+        let mut caches = self.edge.tab_paint_cache.borrow_mut();
+        if caches.len() != hovers.len() {
+            caches.resize(hovers.len(), None);
+        }
         let layout = fixed.downcast_ref::<TabLayout>().unwrap().imp();
         if !layout.pointer.get().is_finite() && hovers.iter().all(|hover| hover.value() == 0.) {
             layout.front.set(None);
             fixed.queue_draw();
         }
+        let config = self.config.borrow();
+        let progress = self.edge.strip_motion.value();
         let mut child = fixed.first_child();
         for index in 0..hovers.len() {
             let Some(tab) = child else { break };
@@ -1026,14 +1071,16 @@ impl Ui {
             Self::paint_tab(
                 &fixed,
                 &tab,
-                &self.config.borrow(),
+                &config,
                 index,
-                self.edge.strip_motion.value(),
+                progress,
                 &hovers,
+                &mut caches[index],
             );
         }
     }
     fn finish_hover_motion(self: &Rc<Self>) {
+        self.edge.tab_hover_driver.cancel();
         if let Some(fixed) = self.edge.tabs.first_child().and_downcast::<TabLayout>() {
             let position =
                 if self.edge.state().is_revealed() && !self.edge.state().is_repositioning() {
@@ -1089,6 +1136,7 @@ impl Ui {
         let progress = if revealed { 1. } else { 0. };
         self.edge.strip_phase.set(StripPhase::Settled);
         if !revealed || self.edge.state().is_repositioning() {
+            self.edge.tab_hover_driver.cancel();
             for hover in self.edge.tab_hover.borrow().iter() {
                 hover.jump(0.);
             }
@@ -1144,7 +1192,12 @@ impl Ui {
             self.edge.search_popover.popdown();
         }
         self.edge.pointer.set_visible(effects.pointer_visible);
-        self.edge.root.queue_draw();
+        if effects.pointer_visible {
+            self.edge.pointer.queue_draw();
+        }
+        if effects.panel.is_none() {
+            self.edge.hit_area.queue_draw();
+        }
     }
     fn clear_tab_hover(self: &Rc<Self>) {
         if let Some(fixed) = self.edge.tabs.first_child().and_downcast::<TabLayout>()
@@ -1153,9 +1206,7 @@ impl Ui {
             fixed.imp().pointer.set(f64::NAN);
             fixed.queue_draw();
             let count = self.edge.tab_hover.borrow().len();
-            for i in 0..count {
-                self.animate_tab_hover(i, 0.);
-            }
+            self.animate_tab_hovers(&vec![0.; count]);
         }
     }
     pub(super) fn finish_edge_motion(self: &Rc<Self>) {
@@ -1649,6 +1700,17 @@ impl Ui {
             });
         }
         let weak = Rc::downgrade(ui);
+        ui.edge
+            .stack
+            .connect_transition_running_notify(move |stack| {
+                if !stack.is_transition_running()
+                    && let Some(ui) = weak.upgrade()
+                    && ui.note_switching()
+                {
+                    ui.finish_panel_motion();
+                }
+            });
+        let weak = Rc::downgrade(ui);
         ui.edge.pointer.set_draw_func(move |_, cr, _, _| {
             if let Some(ui) = weak.upgrade() {
                 ui.draw_pointer(cr);
@@ -2046,7 +2108,9 @@ impl Ui {
                 (Vec::new(), false)
             }
         };
+        self.edge.tab_hover_driver.cancel();
         self.edge.tab_hover.borrow_mut().clear();
+        self.edge.tab_paint_cache.borrow_mut().clear();
         while let Some(child) = self.edge.tabs.first_child() {
             self.edge.tabs.remove(&child);
         }
@@ -2224,7 +2288,7 @@ impl Ui {
             self.edge
                 .tab_hover
                 .borrow_mut()
-                .push(Rc::new(motion::Motion::new(0.)));
+                .push(Rc::new(motion::FollowSlot::new(0.)));
             let id = note.id;
             let weak = Rc::downgrade(self);
             tab.connect_clicked(move |tab| {
@@ -2342,12 +2406,11 @@ impl Ui {
                 if layout.front.replace(front) != front {
                     fixed.queue_draw();
                 }
-                for i in 0..count {
-                    ui.animate_tab_hover(
-                        i,
-                        tab_hover_target(i, position, ui.config.borrow().tab_layout),
-                    );
-                }
+                let layout = ui.config.borrow().tab_layout;
+                let targets: Vec<f64> = (0..count)
+                    .map(|i| tab_hover_target(i, position, layout))
+                    .collect();
+                ui.animate_tab_hovers(&targets);
             });
             let enter = update.clone();
             motion.connect_enter(move |_, x, y| enter(x, y));
@@ -2365,9 +2428,7 @@ impl Ui {
                     fixed.queue_draw();
                 }
                 if let Some(ui) = weak.upgrade() {
-                    for i in 0..count {
-                        ui.animate_tab_hover(i, 0.);
-                    }
+                    ui.animate_tab_hovers(&vec![0.; count]);
                 }
             });
             fixed.add_controller(motion);
@@ -2746,7 +2807,6 @@ impl Ui {
         self.deck.borrow_mut().dispatch(Action::ShowTabs);
         self.transition_edge(EdgeEvent::Reveal);
         self.place_edge();
-        self.set_input();
     }
 
     pub(super) fn dormant(self: &Rc<Self>) {
@@ -2765,7 +2825,6 @@ impl Ui {
             self.edge.suppress_reveal_until_settled.set(false);
         }
         self.place_edge();
-        self.set_input();
     }
 
     // Leaving while an editor or Search was open may already have consumed
@@ -3038,7 +3097,19 @@ impl Ui {
         };
         position(self.edge.marker.upcast_ref(), mx, my);
         self.edge.marker_bounds.set((mx, my, mw, mh));
-        self.edge.marker_bg.queue_draw();
+        let pad = s(8);
+        let bx = (mx - pad).max(0);
+        let by = (my - pad).max(0);
+        let bw = ((mx + mw + pad).min(screen_width) - bx).max(1);
+        let bh = ((my + mh + pad).min(screen_height) - by).max(1);
+        position(self.edge.marker_bg.upcast_ref(), bx, by);
+        if self.edge.marker_bg.width_request() != bw || self.edge.marker_bg.height_request() != bh {
+            self.edge.marker_bg.set_size_request(bw, bh);
+        }
+        self.edge.marker_bg_origin.set((bx, by));
+        if self.edge.marker_bg.is_visible() {
+            self.edge.marker_bg.queue_draw();
+        }
         self.edge.strip_bounds.set(
             if effects.strip_input == StripInput::Tabs
                 || self.edge.strip_phase.get() == StripPhase::Collapsing
@@ -3209,8 +3280,12 @@ impl Ui {
             self.edge.toast_bounds.set((x, y, width, height));
         }
         self.edge.apply(effects);
-        self.edge.pointer.queue_draw();
-        self.edge.root.queue_draw();
+        if effects.pointer_visible {
+            self.edge.pointer.queue_draw();
+        }
+        if effects.panel.is_none() {
+            self.edge.hit_area.queue_draw();
+        }
         self.set_input();
         if let Some(state) = self.edge.pending_motion.take() {
             self.animate_transition(state);
@@ -3396,7 +3471,13 @@ impl Ui {
         if mw <= 0 || mh <= 0 {
             return;
         }
-        let (mx, my, mw, mh) = (f64::from(mx), f64::from(my), f64::from(mw), f64::from(mh));
+        let (bx, by) = self.edge.marker_bg_origin.get();
+        let (mx, my, mw, mh) = (
+            f64::from(mx - bx),
+            f64::from(my - by),
+            f64::from(mw),
+            f64::from(mh),
+        );
         let _ = cr.save();
         let (depth, len) = match config.edge {
             ScreenEdge::Right => {

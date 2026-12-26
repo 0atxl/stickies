@@ -66,9 +66,13 @@ impl AppearanceControls {
         self.motion.set_active(config.reduced_motion);
         for (sample, drawing) in &self.samples {
             let mut sample = sample.borrow_mut();
-            sample.appearance = config.appearance;
-            sample.playful_edges = config.playful_edges;
-            drawing.queue_draw();
+            if sample.appearance != config.appearance
+                || sample.playful_edges != config.playful_edges
+            {
+                sample.appearance = config.appearance;
+                sample.playful_edges = config.playful_edges;
+                drawing.queue_draw();
+            }
         }
         self.syncing.set(was_syncing);
     }
@@ -102,7 +106,9 @@ impl PositionControls {
             ["Top", "Center", "Bottom"]
         };
         for (index, button) in self.presets.iter().enumerate() {
-            button.set_label(labels[index]);
+            if button.label().as_deref() != Some(labels[index]) {
+                button.set_label(labels[index]);
+            }
             button.set_active((config.marker_offset - index as f64 / 2.).abs() < 0.000001);
         }
         for (button, layout) in self

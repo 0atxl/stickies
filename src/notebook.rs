@@ -10,20 +10,35 @@ use gtk::{cairo, gdk::prelude::GdkCairoContextExt};
 pub const PAPER: (f64, f64, f64) = (248. / 255., 245. / 255., 238. / 255.);
 
 thread_local! {
-    // Decode the three baked cold-stock paper tiles once, painted back-to-front.
-    static TOOTH: Vec<(gtk::gdk_pixbuf::Pixbuf, f64)> =
+    // Decode and upload the three cold-stock paper tiles once as repeating Cairo patterns.
+    static TOOTH: Vec<(cairo::SurfacePattern, f64, f64)> =
         [("cloud", 720.), ("relief", 192.), ("fibre", 240.)]
             .into_iter()
             .filter_map(|(name, size)| {
-                match gtk::gdk_pixbuf::Pixbuf::from_resource(
+                let tile = match gtk::gdk_pixbuf::Pixbuf::from_resource(
                     &format!("/dev/stickies/Stickies/notebook/{name}.png"),
                 ) {
-                    Ok(tile) => Some((tile, size)),
+                    Ok(tile) => tile,
                     Err(error) => {
                         eprintln!("Warning: could not load Notebook paper {name}: {error}");
-                        None
+                        return None;
                     }
+                };
+                let surface = cairo::ImageSurface::create(
+                    cairo::Format::ARgb32,
+                    tile.width(),
+                    tile.height(),
+                )
+                .ok()?;
+                {
+                    let cr = cairo::Context::new(&surface).ok()?;
+                    cr.set_source_pixbuf(&tile, 0., 0.);
+                    cr.set_operator(cairo::Operator::Source);
+                    cr.paint().ok()?;
                 }
+                let pattern = cairo::SurfacePattern::create(&surface);
+                pattern.set_extend(cairo::Extend::Repeat);
+                Some((pattern, f64::from(tile.width()) / size, size))
             })
             .collect();
 }
@@ -108,32 +123,20 @@ fn cut_outline(cr: &cairo::Context, w: f64, h: f64, seed: u64) {
     cr.close_path();
 }
 
-pub fn paper(
+pub fn draw_base(
     cr: &cairo::Context,
-    size: (i32, i32),
-    config: &Config,
-    color: NoteColor,
+    w: f64,
+    h: f64,
     seed: u64,
     binding: Binding,
-    rule_layout: Option<(f64, f64, f64)>,
-) {
-    let (width, height) = size;
-    let scale = crate::edge_surface::ui_scale();
-    let w = (f64::from(width) / scale - 16.).max(1.);
-    let h = (f64::from(height) / scale - 16.).max(1.);
-    let _ = cr.save();
-    cr.scale(scale, scale);
-    cr.translate(8., 8.);
+) -> Option<cairo::Path> {
     let loose = binding != Binding::Spiral;
     if loose {
         outline(cr, w, h, seed);
     } else {
         cut_outline(cr, w, h, seed);
     }
-    let Ok(sheet) = cr.copy_path() else {
-        let _ = cr.restore();
-        return;
-    };
+    let sheet = cr.copy_path().ok()?;
     cr.new_path();
     // Warm umber lift shadow.
     for (offset, alpha) in [(4., 0.025), (3., 0.04), (2., 0.065), (1., 0.13)] {
@@ -167,17 +170,38 @@ pub fn paper(
     let _ = cr.stroke_preserve();
     let _ = cr.save();
     cr.clip();
+    let dx = -((seed % 113) as f64);
+    let dy = -((seed % 79) as f64);
     TOOTH.with(|tiles| {
-        for (tile, size) in tiles {
+        for (pattern, tile_scale, _) in tiles {
             let _ = cr.save();
-            let tile_scale = f64::from(tile.width()) / size;
             cr.scale(1. / tile_scale, 1. / tile_scale);
-            cr.set_source_pixbuf(tile, -((seed % 113) as f64), -((seed % 79) as f64));
-            cr.source().set_extend(cairo::Extend::Repeat);
+            cr.translate(dx, dy);
+            let _ = cr.set_source(pattern);
             let _ = cr.paint_with_alpha(0.65);
             let _ = cr.restore();
         }
     });
+    let _ = cr.restore();
+    Some(sheet)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_overlay(
+    cr: &cairo::Context,
+    w: f64,
+    h: f64,
+    config: &Config,
+    color: NoteColor,
+    binding: Binding,
+    sheet: &cairo::Path,
+    rule_layout: Option<(f64, f64, f64)>,
+) {
+    let loose = binding != Binding::Spiral;
+    let _ = cr.save();
+    cr.new_path();
+    cr.append_path(sheet);
+    cr.clip();
     // Keep the Ruled red margin left of text padding (and clear of spiral holes).
     let margin_x = if loose { 18. } else { 22. };
     canvas(cr, config.paper, w, h, margin_x, rule_layout);
@@ -201,10 +225,10 @@ pub fn paper(
     let _ = cr.restore();
     if loose {
         fastener(cr, w, h, binding);
-        let _ = cr.restore();
         return;
     }
     // Compact steel spiral on All Notes preview and Settings sample.
+    let _ = cr.save();
     cr.set_line_cap(cairo::LineCap::Round);
     let max_y = (h - 12.).floor() as i32;
     for y in (20..max_y).step_by(24) {
@@ -259,24 +283,25 @@ fn canvas(
     match paper {
         Paper::Plain => (),
         Paper::Dots => {
-            for x in (20..w.ceil() as i32).step_by(20) {
-                for y in (64..h.ceil() as i32).step_by(20) {
-                    let major = (x - 20) % 100 == 0 && (y - 64) % 100 == 0;
-                    cr.set_source_rgba(
-                        116. / 255.,
-                        148. / 255.,
-                        114. / 255.,
-                        if major { 0.54 } else { 0.36 },
-                    );
-                    cr.arc(
-                        f64::from(x),
-                        f64::from(y),
-                        if major { 1.0 } else { 0.75 },
-                        0.,
-                        std::f64::consts::TAU,
-                    );
-                    let _ = cr.fill();
+            for (want_major, alpha, radius) in [(false, 0.36, 0.75), (true, 0.54, 1.0)] {
+                cr.new_path();
+                for x in (20..w.ceil() as i32).step_by(20) {
+                    for y in (64..h.ceil() as i32).step_by(20) {
+                        let major = (x - 20) % 100 == 0 && (y - 64) % 100 == 0;
+                        if major == want_major {
+                            cr.new_sub_path();
+                            cr.arc(
+                                f64::from(x),
+                                f64::from(y),
+                                radius,
+                                0.,
+                                std::f64::consts::TAU,
+                            );
+                        }
+                    }
                 }
+                cr.set_source_rgba(116. / 255., 148. / 255., 114. / 255., alpha);
+                let _ = cr.fill();
             }
         }
         Paper::Grid | Paper::Ruled => {

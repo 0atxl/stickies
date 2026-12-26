@@ -168,6 +168,14 @@ mod imp_windows {
         extra_bounds: Option<(i32, i32, i32, i32)>,
         visual_pad: i32,
         passthrough: bool,
+        #[allow(clippy::type_complexity)]
+        last_input: Option<(
+            Option<(i32, i32, i32, i32)>,
+            Option<(i32, i32, i32, i32)>,
+            i32,
+            Option<(i32, i32, i32, i32)>,
+            i32,
+        )>,
     }
 
     impl Default for WinSurfaceState {
@@ -182,6 +190,7 @@ mod imp_windows {
                 extra_bounds: None,
                 visual_pad: 0,
                 passthrough: false,
+                last_input: None,
             }
         }
     }
@@ -696,8 +705,16 @@ mod imp_windows {
         }
 
         let passthrough = primary_bounds.is_none() && passthrough_bounds.is_some();
+        let scale = window.surface().map_or(1, |s| s.scale_factor().max(1));
+        let input_key = (
+            primary_bounds,
+            extra_bounds,
+            visual_pad,
+            passthrough_bounds,
+            scale,
+        );
         let hwnd_opt = window_hwnd(window);
-        STATES.with(|map| {
+        let unchanged = STATES.with(|map| {
             let mut map = map.borrow_mut();
             let state = map.entry(key(window)).or_default();
             state.window.set(Some(window));
@@ -705,13 +722,20 @@ mod imp_windows {
             state.extra_bounds = extra_bounds;
             state.visual_pad = visual_pad;
             state.passthrough = passthrough;
+            let same = state.last_input == Some(input_key);
+            if hwnd_opt.is_some() {
+                state.last_input = Some(input_key);
+            }
+            same
         });
         sync_hwnd_styles_and_z(window);
 
         let Some(hwnd) = hwnd_opt else {
             return;
         };
-        let scale = window.surface().map_or(1, |s| s.scale_factor().max(1));
+        if unchanged {
+            return;
+        }
         let make_rgn = |(x, y, w, h): (i32, i32, i32, i32), pad: i32| unsafe {
             let left = ((x - pad).max(0)) * scale;
             let top = ((y - pad).max(0)) * scale;
